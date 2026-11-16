@@ -1,0 +1,49 @@
+# ---------------------------------------------------------------- 本地数据
+# SQLite 数据库：含真实生活数据与上传记录，绝不入库
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/*.db-journal
+data/*.bak*
+data/backups/
+
+# 用户上传的图片 / PDF / 素材包（隐私 + 大体积）
+uploads/
+
+# 运行时缓存
+cache/
+
+# 第三方 UI 技能包与工作区绑定信息（本机工具链，不属于产品代码）
+.opencode/skills/
+.opencode/deepworks.json
+.opencode/deepworks/
+
+# DeepWorks 运行时目录（日志、临时数据库、调试截图，体积可达数百 MB）
+.deepworks/
+
+# ---------------------------------------------------------------- 本机配置
+# 含本机绝对路径（Python 解释器、工作区路径），用 opencode.example.jsonc 代替
+opencode.jsonc
+.env
+.env.*
+
+# ---------------------------------------------------------------- 依赖与构建
+node_modules/
+.opencode/node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ---------------------------------------------------------------- 交付物中的过程文件
+outputs/**/_work/
+*.log
+
+# ---------------------------------------------------------------- 操作系统
+.DS_Store
+Thumbs.db
+desktop.ini

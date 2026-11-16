@@ -1,0 +1,20 @@
+{
+  // 复制为 opencode.jsonc 后按本机环境修改：
+  //   - command[0] 换成你的 Python 可执行文件（必须在 PATH 中能 import fastapi）
+  //   - cwd 换成 LifeOS 仓库的绝对路径
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "deepworks",
+  "mcp": {
+    "lifeos": {
+      "type": "local",
+      "command": ["python", "lifeos/mcp_server.py"],
+      "cwd": ".",
+      "environment": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      },
+      "enabled": true,
+      "timeout": 60000
+    }
+  }
+}
