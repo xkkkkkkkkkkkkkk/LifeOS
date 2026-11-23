@@ -12,6 +12,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-11-23
+
 ### 安全
 
 - **审批权限收口**：移除 MCP `lifeos_proposal_approve` / `lifeos_proposal_reject`（工具数 51 → 49），Agent 只能生成提案，不能代替用户批准或拒绝；`initialize` 指令与提案返回文案同步改为「请用户到 LifeOS 页面确认」。
@@ -27,9 +29,13 @@
 - 批量提案支持"只保留勾选的子项 + 逐项修改后统一提交"：新建/调整计划（`plan_create` / `plan_adjust`）可按任务勾选，批量改期（`task_batch_update`）可按任务勾选，课表导入（`event_batch`）可按课程分组勾选；每一条都能单独改日期、开始时间、时长（日程可改起止与地点），保存后随勾选一起提交。后端 `lifeos_proposal_approve` 新增 `selection` / `edits` 参数，未传时保持全选语义，审计与 `diff.applied` 记录实际执行范围。
 - 提案 `diff` 补充 `title` / `goal_title` 等展示上下文；本地 Agent 与 Main Agent 链路都会把本轮生成的提案随聊天响应返回，前端直接渲染确认卡。
 
+### 工程
+
+- 版本号统一为 `0.3.1`，由 `lifeos/__init__.py` 单一来源提供；FastAPI、MCP Server 与健康检查共用，发布 tag 为 `v0.3.1`。
+- 归档 2026-11-16 的 DeepWorks 运行时合规审查快照，保留当时的问题与修复方向，便于对照。
+
 ### 计划中
 
-- 统一 FastAPI `version` 字段与 Git tag，避免两套版本口径。
 - 把命令式迁移拆成版本化 migration 文件，支持回滚。
 - 为过期提案与主动关心增加后台调度，而不是依赖请求触发。
 - 备份增加定时任务与恢复演练脚本。

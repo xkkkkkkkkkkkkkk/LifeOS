@@ -165,5 +165,5 @@ Invoke-RestMethod -Method Post `
 
 ## 9. 版本
 
-- LifeOS `0.3.0`（`lifeos/api.py` FastAPI version）。
+- LifeOS `0.3.1`（`lifeos.api` FastAPI version）。
 - 本任务不改变 `SCHEMA_VERSION`（仍为 7）。

@@ -176,6 +176,6 @@ python scripts/smoke_mcp.py       # MCP 握手 + 工具清单 + 调用
 - 单用户、单机、无账号体系；不做云同步与多端冲突合并。
 - 精力规则只用于生活节奏参考，不构成医学结论。
 - 备份为本地文件复制（`POST /api/backup`），尚未做定时任务。
-- `lifeos/api.py` 内 FastAPI `version` 字段仍写作 `0.3.0`，与仓库版本 `v0.1.0-baseline` 口径不同，后续统一。
+- 当前版本 `0.3.1`（Git tag `v0.3.1`）；FastAPI、MCP Server 与 `lifeos.__version__` 共用同一版本号，避免口径漂移。
 
 完整版本记录见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)。

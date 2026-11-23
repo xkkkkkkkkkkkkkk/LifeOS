@@ -16,12 +16,13 @@ from typing import Any, Callable
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from lifeos import __version__ as LIFEOS_VERSION  # noqa: E402
 from lifeos import intake as intake_mod  # noqa: E402
 from lifeos import services as svc  # noqa: E402
 from lifeos.db import init_db, now_iso, today_str  # noqa: E402
 
 SERVER_NAME = "lifeos"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = LIFEOS_VERSION
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

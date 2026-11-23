@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import __version__ as LIFEOS_VERSION
 from . import agent_bridge
 from . import agent_local
 from . import health as health_mod
@@ -37,7 +38,7 @@ MAX_UPLOAD = 12 * 1024 * 1024
 ALLOWED_SUFFIX = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".pdf"}
 DEFAULT_CHAT_ENGINE = "deepworks"
 
-app = FastAPI(title="LifeOS", version="0.3.0", docs_url="/api/docs")
+app = FastAPI(title="LifeOS", version=LIFEOS_VERSION, docs_url="/api/docs")
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
 )
