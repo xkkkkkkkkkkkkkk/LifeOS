@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+  <defs>
+    <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b44a2e"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2c6e68"/>
+    </marker>
+    <marker id="arrowInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#3c4a46"/>
+    </marker>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#e8e0d2" stroke-width="0.6"/>
+    </pattern>
+  </defs>
+
+  <rect width="1600" height="1180" fill="#f7f3ea"/>
+  <rect width="1600" height="1180" fill="url(#grid)" opacity="0.55"/>
+
+  <text x="60" y="58" font-size="30" font-weight="700" fill="#1f2d2b">当前实际架构：默认对话不进入 DeepWorks</text>
+  <text x="60" y="88" font-size="15" fill="#6b7a76">实测时间 2026-11-16 21:27 · 同一句“今天还有什么安排？”在两条链路上各跑一次 · 红色为实际默认路径</text>
+  <rect x="1310" y="36" width="230" height="40" rx="20" fill="#fdf1ec" stroke="#e3b9a9"/>
+  <text x="1425" y="61" text-anchor="middle" font-size="13" font-weight="700" fill="#b44a2e">默认链路 = agent_local</text>
+
+  <!-- 用户侧 -->
+  <rect x="48" y="130" width="360" height="840" rx="18" fill="#fffdf8" stroke="#d9d0c0"/>
+  <text x="76" y="168" font-size="13" font-weight="700" letter-spacing="2" fill="#8a7c66">用户侧</text>
+
+  <rect x="76" y="196" width="304" height="178" rx="14" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="96" y="228" font-size="20" font-weight="700" fill="#1f2d2b">LifeOS Web UI</text>
+  <text x="96" y="252" font-size="12.5" fill="#6b7a76" font-family="Consolas, monospace">127.0.0.1:8848</text>
+  <text x="96" y="280" font-size="13" fill="#3c4a46">web/app.js · 8 个视图 · 原生 ES Modules</text>
+  <text x="96" y="304" font-size="13" fill="#3c4a46">聊天请求：POST /api/chat</text>
+  <rect x="96" y="322" width="160" height="28" rx="14" fill="#fdf1ec" stroke="#e3b9a9"/>
+  <text x="176" y="341" text-anchor="middle" font-size="12" font-weight="700" fill="#b44a2e">不传 engine 参数</text>
+  <text x="270" y="341" font-size="12" fill="#8a7c66">app.js:891</text>
+
+  <rect x="76" y="398" width="304" height="128" rx="14" fill="#fbf7ee" stroke="#e2d8c5" stroke-dasharray="5 4"/>
+  <text x="96" y="426" font-size="13" font-weight="700" fill="#a8752a">界面文案与实现不一致</text>
+  <text x="96" y="452" font-size="13" fill="#3c4a46">聊天页写“消息会交给 Main Agent”，</text>
+  <text x="96" y="474" font-size="13" fill="#3c4a46">侧栏却显示“独立 Agent 已连接”。</text>
+  <text x="96" y="500" font-size="12" fill="#8a7c66">用户看不到 Agent 真正跑在哪。</text>
+
+  <rect x="76" y="552" width="304" height="132" rx="14" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="96" y="582" font-size="13" font-weight="700" fill="#1f2d2b">用户输入</text>
+  <text x="96" y="608" font-size="13" fill="#3c4a46">“今天还有什么安排？</text>
+  <text x="96" y="630" font-size="13" fill="#3c4a46">只回答，不要新建任何任务。”</text>
+  <text x="96" y="660" font-size="12" fill="#8a7c66">只读意图；不触发任何写库。</text>
+
+  <rect x="76" y="710" width="304" height="90" rx="14" fill="#eef5f2" stroke="#bcd3cd"/>
+  <text x="96" y="738" font-size="13" font-weight="700" fill="#2c6e68">可选的 DeepWorks 入口</text>
+  <text x="96" y="762" font-size="12.5" fill="#3c4a46">只有显式传 engine=deepworks</text>
+  <text x="96" y="782" font-size="12.5" fill="#3c4a46">才会走 agent_bridge。</text>
+
+  <text x="76" y="846" font-size="12" fill="#8a7c66">图例</text>
+  <line x1="76" y1="864" x2="126" y2="864" stroke="#b44a2e" stroke-width="2.5" marker-end="url(#arrowRed)"/>
+  <text x="136" y="869" font-size="12" fill="#3c4a46">实际默认</text>
+  <line x1="76" y1="890" x2="126" y2="890" stroke="#2c6e68" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrowTeal)"/>
+  <text x="136" y="895" font-size="12" fill="#3c4a46">可用但非默认</text>
+  <line x1="76" y1="916" x2="126" y2="916" stroke="#3c4a46" stroke-width="2" marker-end="url(#arrowInk)"/>
+  <text x="136" y="921" font-size="12" fill="#3c4a46">共享业务层</text>
+
+  <!-- LifeOS Core -->
+  <rect x="440" y="130" width="700" height="840" rx="18" fill="#fffdf8" stroke="#d9d0c0"/>
+  <text x="468" y="168" font-size="13" font-weight="700" letter-spacing="2" fill="#8a7c66">LifeOS CORE · uvicorn :8848</text>
+  <text x="1064" y="168" text-anchor="end" font-size="12" fill="#8a7c66">进程 50800</text>
+
+  <rect x="468" y="190" width="644" height="66" rx="12" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="488" y="216" font-size="15" font-weight="700" fill="#1f2d2b">POST /api/chat</text>
+  <text x="488" y="240" font-size="12.5" fill="#b44a2e" font-family="Consolas, monospace">engine = payload.engine || LIFEOS_CHAT_ENGINE || "local"</text>
+  <text x="1088" y="240" text-anchor="end" font-size="11.5" fill="#8a7c66">api.py:511</text>
+
+  <rect x="468" y="286" width="310" height="196" rx="14" fill="#fdf1ec" stroke="#d98b70" stroke-width="1.8"/>
+  <text x="488" y="314" font-size="17" font-weight="700" fill="#b44a2e">agent_local</text>
+  <text x="488" y="336" font-size="12" font-weight="700" fill="#b44a2e">默认路径 · 完整 Agent 循环</text>
+  <text x="488" y="362" font-size="12.5" fill="#3c4a46">系统提示明示：</text>
+  <text x="488" y="382" font-size="12" fill="#3c4a46">“运行在 LifeOS 网页端，是独立 Agent，</text>
+  <text x="488" y="400" font-size="12" fill="#3c4a46">不依赖 DeepWorks。”</text>
+  <text x="488" y="426" font-size="12" fill="#3c4a46">MAX_TOOL_ROUNDS = 8</text>
+  <text x="488" y="446" font-size="12" fill="#3c4a46">工具结果截断 = 12,000 字符</text>
+  <text x="488" y="468" font-size="11.5" fill="#8a7c66">agent_local.py:150-156 / 37 / 39</text>
+
+  <rect x="802" y="286" width="310" height="88" rx="14" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="822" y="314" font-size="15" font-weight="700" fill="#1f2d2b">intake.py</text>
+  <text x="822" y="338" font-size="12.5" fill="#3c4a46">规则意图识别 · 时间解析 · 纠正识别</text>
+  <text x="822" y="360" font-size="11.5" fill="#8a7c66">降级与低风险写入的确定性兜底</text>
+
+  <rect x="802" y="396" width="310" height="86" rx="14" fill="#eef5f2" stroke="#9dbfb7" stroke-dasharray="6 5"/>
+  <text x="822" y="424" font-size="15" font-weight="700" fill="#2c6e68">agent_bridge</text>
+  <text x="822" y="448" font-size="12.5" fill="#3c4a46">仅 engine=deepworks 时使用</text>
+  <text x="822" y="468" font-size="11.5" fill="#8a7c66">默认端口仍写死 51872（已失效）</text>
+
+  <rect x="468" y="520" width="644" height="116" rx="14" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="488" y="548" font-size="15" font-weight="700" fill="#1f2d2b">MCP 工具层 · mcp_server.py</text>
+  <text x="488" y="574" font-size="12.5" fill="#3c4a46">TOOLS 51 个 · TOOL_MAP 分发 · 参数/异常封装</text>
+  <text x="488" y="598" font-size="12" fill="#b44a2e">默认路径：同进程直接调用 tool handler，不经过 stdio</text>
+  <text x="488" y="620" font-size="12" fill="#2c6e68">DeepWorks 路径：作为 stdio JSON-RPC MCP Server 被 opencode 拉起</text>
+
+  <rect x="468" y="666" width="644" height="88" rx="14" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="488" y="694" font-size="15" font-weight="700" fill="#1f2d2b">services.py · 业务唯一入口</text>
+  <text x="488" y="718" font-size="12.5" fill="#3c4a46">目标 / 计划 / 任务 / 日程 / 记忆 / 提案 / 审批 / 审计 / 冲突</text>
+  <text x="488" y="740" font-size="11.5" fill="#8a7c66">高风险写操作 → proposals(pending)；批准后在事务内执行</text>
+
+  <line x1="790" y1="636" x2="790" y2="662" stroke="#3c4a46" stroke-width="2.2" marker-end="url(#arrowInk)"/>
+  <line x1="790" y1="754" x2="790" y2="770" stroke="#3c4a46" stroke-width="2.2" marker-end="url(#arrowInk)"/>
+
+  <rect x="552" y="790" width="476" height="112" rx="18" fill="#e9efec" stroke="#a9bdb6"/>
+  <ellipse cx="790" cy="790" rx="238" ry="16" fill="#dce7e2" stroke="#a9bdb6"/>
+  <text x="790" y="828" text-anchor="middle" font-size="16" font-weight="700" fill="#1f2d2b">SQLite · data/lifeos.db</text>
+  <text x="790" y="852" text-anchor="middle" font-size="12.5" fill="#3c4a46">WAL · 31 张业务表 · FTS5 · execution_logs</text>
+  <text x="790" y="874" text-anchor="middle" font-size="11.5" fill="#8a7c66">唯一事实源：local 与 DeepWorks 两条路径共享</text>
+
+  <rect x="468" y="930" width="644" height="20" rx="10" fill="#f3ede1"/>
+  <text x="790" y="945" text-anchor="middle" font-size="11" fill="#8a7c66">进程内没有后台调度器；“每日检查”由请求触发</text>
+
+  <!-- DeepWorks -->
+  <rect x="1170" y="130" width="382" height="840" rx="18" fill="#fffdf8" stroke="#d9d0c0"/>
+  <text x="1198" y="168" font-size="13" font-weight="700" letter-spacing="2" fill="#8a7c66">DEEPWORKS</text>
+  <text x="1524" y="168" text-anchor="end" font-size="11.5" fill="#8a7c66">0.14.0 / opencode 1.18.18</text>
+
+  <rect x="1198" y="190" width="326" height="92" rx="14" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="1218" y="218" font-size="15" font-weight="700" fill="#1f2d2b">DeepWorks Server :54371</text>
+  <text x="1218" y="242" font-size="12.5" fill="#3c4a46">Bearer token · /workspaces · /audit</text>
+  <text x="1218" y="264" font-size="11.5" fill="#8a7c66">工作区 ws_dd8c6914e705</text>
+
+  <rect x="1198" y="304" width="326" height="212" rx="14" fill="#eef5f2" stroke="#9dbfb7"/>
+  <text x="1218" y="332" font-size="15" font-weight="700" fill="#2c6e68">opencode :56609</text>
+  <text x="1218" y="358" font-size="13" fill="#1f2d2b">agent lifeos · 已加载</text>
+  <text x="1218" y="382" font-size="12.5" fill="#3c4a46">MCP lifeos · connected</text>
+  <rect x="1218" y="398" width="286" height="30" rx="8" fill="#fdf1ec" stroke="#e3b9a9"/>
+  <text x="1230" y="418" font-size="12" font-weight="700" fill="#b44a2e">default_agent = deepworks</text>
+  <text x="1218" y="452" font-size="12" fill="#3c4a46">deepworks Agent：bash / edit 全放开</text>
+  <text x="1218" y="474" font-size="12" fill="#3c4a46">lifeos Agent：edit / bash / webfetch deny</text>
+  <text x="1218" y="498" font-size="11.5" fill="#8a7c66">同一个工作区，两个 Agent 权限差异巨大</text>
+
+  <rect x="1198" y="538" width="326" height="124" rx="14" fill="#fdf1ec" stroke="#d98b70" stroke-dasharray="6 5"/>
+  <text x="1218" y="566" font-size="14" font-weight="700" fill="#b44a2e">知识库未接入</text>
+  <text x="1218" y="590" font-size="12.5" fill="#3c4a46">workspace preset = starter</text>
+  <text x="1218" y="612" font-size="12.5" fill="#3c4a46">knowledge_* 工具虽在列表中，</text>
+  <text x="1218" y="632" font-size="12.5" fill="#3c4a46">插件强制要求 preset = knowledge</text>
+  <text x="1218" y="654" font-size="11.5" fill="#8a7c66">调用会抛“没有绑定知识工作区”</text>
+
+  <rect x="1198" y="684" width="326" height="86" rx="14" fill="#ffffff" stroke="#cfc5b2"/>
+  <text x="1218" y="712" font-size="14" font-weight="700" fill="#1f2d2b">provider dth</text>
+  <text x="1218" y="736" font-size="12.5" fill="#3c4a46">DeepSeek-V4.1-Flash 等模型</text>
+  <text x="1218" y="756" font-size="11.5" fill="#8a7c66">DeepWorks 路径使用；默认路径不用</text>
+
+  <rect x="1198" y="792" width="326" height="118" rx="14" fill="#fbf7ee" stroke="#e2d8c5"/>
+  <text x="1218" y="820" font-size="13" font-weight="700" fill="#a8752a">Main Agent 已加载但默认空闲</text>
+  <text x="1218" y="844" font-size="12" fill="#3c4a46">只有显式 engine=deepworks 才接收</text>
+  <text x="1218" y="864" font-size="12" fill="#3c4a46">用户对话；默认 UI 不会传这个参数。</text>
+  <text x="1218" y="888" font-size="11.5" fill="#8a7c66">这是“能力存在”与“实际运行”的差距。</text>
+
+  <!-- 底部模型与结论 -->
+  <rect x="48" y="1010" width="760" height="118" rx="16" fill="#fdf1ec" stroke="#d98b70"/>
+  <text x="76" y="1042" font-size="14" font-weight="700" fill="#b44a2e">外部模型网关 · 默认路径直连</text>
+  <text x="76" y="1066" font-size="12.5" fill="#3c4a46" font-family="Consolas, monospace">https://tokenhub.deepexios.cn/gateway/api/v1</text>
+  <text x="76" y="1090" font-size="12" fill="#3c4a46">agent_local 用 LIFEOS_LLM_API_KEY 直连，绕过 DeepWorks 的模型路由、配额与审计。</text>
+  <text x="76" y="1112" font-size="11.5" fill="#8a7c66">agent_local.py:32-33 · 103-125</text>
+
+  <rect x="832" y="1010" width="720" height="118" rx="16" fill="#eef5f2" stroke="#9dbfb7"/>
+  <text x="860" y="1042" font-size="14" font-weight="700" fill="#2c6e68">审查结论</text>
+  <text x="860" y="1066" font-size="12.5" fill="#3c4a46">DeepWorks Main Agent 链路已实测跑通；问题不在“能不能”，而在“默认走不走、看不看得见”。</text>
+  <text x="860" y="1090" font-size="12.5" fill="#3c4a46">最小调整：default_agent=lifeos、LIFEOS_CHAT_ENGINE=deepworks、动态端口发现、去掉 MCP approve。</text>
+  <text x="860" y="1112" font-size="11.5" fill="#8a7c66">详见同目录审查报告与最小调整清单。</text>
+
+  <!-- 箭头 -->
+  <line x1="380" y1="236" x2="464" y2="222" stroke="#b44a2e" stroke-width="2.4" marker-end="url(#arrowRed)"/>
+  <text x="394" y="214" font-size="11.5" font-weight="700" fill="#b44a2e">① 默认</text>
+
+  <line x1="622" y1="256" x2="622" y2="282" stroke="#b44a2e" stroke-width="2.4" marker-end="url(#arrowRed)"/>
+  <text x="632" y="276" font-size="11.5" font-weight="700" fill="#b44a2e">② engine=local</text>
+
+  <line x1="623" y1="482" x2="623" y2="516" stroke="#b44a2e" stroke-width="2.4" marker-end="url(#arrowRed)"/>
+  <text x="633" y="506" font-size="11.5" font-weight="700" fill="#b44a2e">④ 进程内 handler</text>
+
+  <path d="M 468 380 L 424 380 L 424 986 L 596 986 L 596 1004" fill="none" stroke="#b44a2e" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#arrowRed)"/>
+  <text x="434" y="760" font-size="11.5" font-weight="700" fill="#b44a2e" transform="rotate(-90 434 760)" text-anchor="middle">③ 直连模型</text>
+
+  <path d="M 1112 439 L 1192 439" fill="none" stroke="#2c6e68" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrowTeal)"/>
+  <text x="1152" y="426" text-anchor="middle" font-size="10.5" font-weight="700" fill="#2c6e68">DW 路径</text>
+
+  <path d="M 1192 480 L 1140 480 L 1140 600 L 1118 600" fill="none" stroke="#2c6e68" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrowTeal)"/>
+  <text x="1130" y="545" font-size="10.5" fill="#2c6e68" transform="rotate(-90 1130 545)" text-anchor="middle">stdio MCP</text>
+</svg>
