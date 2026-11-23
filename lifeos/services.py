@@ -205,7 +205,7 @@ def goal_update_proposal(goal_id: str, fields: dict, rationale: dict) -> dict:
         expected_version=goal["version"],
         payload={"goal_id": goal_id, "fields": allowed},
         rationale=rationale,
-        diff={"before": before, "after": allowed},
+        diff={"title": goal["title"], "before": before, "after": allowed},
     )
 
 
@@ -304,7 +304,8 @@ def task_update(task_id: str, fields: dict, rationale: dict | None = None) -> di
             expected_version=task["version"],
             payload={"task_id": task_id, "fields": allowed},
             rationale=rationale or {"trigger": "用户要求调整任务时间"},
-            diff={"before": {k: task.get(k) for k in allowed}, "after": allowed},
+            diff={"title": task["title"], "goal_title": task.get("goal_title"),
+                  "before": {k: task.get(k) for k in allowed}, "after": allowed},
         )
     return _apply_task_fields(task, allowed, rationale or {"trigger": "直接更新"})
 
@@ -350,7 +351,9 @@ def task_batch_reschedule_proposal(items: list[dict], rationale: dict) -> dict:
             continue
         fields = {k: item[k] for k in ("scheduled_date", "start_time", "duration_min") if k in item}
         if fields:
-            changes.append({"task_id": task["id"], "fields": fields,
+            changes.append({"task_id": task["id"], "title": task["title"],
+                            "goal_title": task.get("goal_title"),
+                            "fields": fields,
                             "before": {k: task.get(k) for k in fields}})
     if not changes:
         raise ValueError("没有有效的改期项")
@@ -441,7 +444,8 @@ def event_update(event_id: str, fields: dict, rationale: dict | None = None) -> 
             expected_version=event["version"],
             payload={"event_id": event_id, "fields": normalized},
             rationale=rationale or {"trigger": "用户要求修改日程时间"},
-            diff={"before": {k: event.get(k) for k in normalized}, "after": normalized},
+            diff={"title": event["title"], "before": {k: event.get(k) for k in normalized},
+                  "after": normalized},
         )
     return _apply_event_fields(event, normalized)
 
@@ -493,7 +497,10 @@ def event_cancel_proposal(event_id: str, rationale: dict) -> dict:
         expected_version=event["version"],
         payload={"event_id": event_id, "reason": rationale.get("trigger", "用户取消")},
         rationale=rationale,
-        diff={"before": {"title": event["title"], "start_at": event["start_at"]}, "after": None},
+        diff={"title": event["title"],
+              "before": {"title": event["title"], "start_at": event["start_at"],
+                         "end_at": event["end_at"], "location": event.get("location")},
+              "after": None},
     )
 
 
@@ -1028,18 +1035,45 @@ def proposal_modify(proposal_id: str, payload: dict, note: str = "") -> dict:
     return proposal_get(proposal_id) or {}
 
 
+def _proposal_action_guard(proposal_id: str) -> dict:
+    """审批前置校验：只有 pending 且未过期的提案可以操作。
+
+    过期状态需要在独立事务里落库；否则后续抛出 ValueError 会回滚状态，
+    导致过期提案一直挂在 pending 列表里。
+    """
+    row = proposal_get(proposal_id)
+    if not row:
+        raise ValueError("提案不存在")
+    status = row["status"]
+    if status == "applied":
+        raise ValueError("提案已执行，不能重复审批")
+    if status == "rejected":
+        raise ValueError("提案已拒绝，不能重复审批")
+    if status == "expired":
+        raise ValueError("提案已过期，不能重复审批")
+    if status != "pending":
+        raise ValueError(f"提案状态为 {status}，不能审批")
+    if row.get("expires_at") and row["expires_at"] <= now_iso():
+        with tx() as conn:
+            conn.execute(
+                "UPDATE proposals SET status='expired' WHERE id=? AND status='pending'",
+                (proposal_id,),
+            )
+        raise ValueError("提案已过期，不能重复审批")
+    return row
+
+
 def proposal_reject(proposal_id: str, reason_code: str = "user_declined",
                     free_text: str = "", scope: str = "one_off") -> dict:
     if scope not in ("one_off", "long_term", "fact_correction", "permission"):
         scope = "one_off"
+    _proposal_action_guard(proposal_id)
     with tx() as conn:
         row = _proposal_row(conn, proposal_id)
         if not row:
             raise ValueError("提案不存在")
-        if row["status"] == "applied":
-            raise ValueError("提案已执行，不能拒绝")
-        if row["status"] in ("rejected", "expired"):
-            return _proposal_row(conn, proposal_id) or {}
+        if row["status"] != "pending":
+            raise ValueError(f"提案状态为 {row['status']}，不能审批")
         conn.execute(
             "UPDATE proposals SET status='rejected', decided_at=? WHERE id=?", (now_iso(), proposal_id)
         )
@@ -1059,21 +1093,146 @@ def proposal_reject(proposal_id: str, reason_code: str = "user_declined",
     return result
 
 
-def proposal_approve(proposal_id: str) -> dict:
-    """审批执行：授权 → 状态 → 版本 → 硬约束 → 幂等 → 事务 → 验证 → 日志。"""
+PICK_EDIT_FIELDS = {
+    "task": ("title", "scheduled_date", "start_time", "duration_min"),
+    "event": ("title", "start_at", "end_at", "location"),
+}
+
+
+def proposal_pick_items(kind: str, payload: dict) -> tuple[list[dict] | None, str | None]:
+    """批量提案的子项清单；key 由位置或 task_id 推导，前后端共用同一套。"""
+    if kind in ("plan_create", "plan_adjust"):
+        return ([{"key": f"t{i}", "item": item, "scope": "task"}
+                 for i, item in enumerate(payload.get("tasks") or [])], "tasks")
+    if kind == "task_batch_update":
+        return ([{"key": str(item.get("task_id")), "item": item, "scope": "task"}
+                 for item in payload.get("changes") or []], "changes")
+    if kind == "event_batch":
+        return ([{"key": f"e{i}", "item": item, "scope": "event"}
+                 for i, item in enumerate(payload.get("events") or [])], "events")
+    return None, None
+
+
+def _pick_time(value: Any, label: str = "时间") -> str:
+    text = str(value or "").strip()
+    try:
+        hour, minute = (int(part) for part in text.split(":"))
+    except (TypeError, ValueError):
+        raise ValueError(f"{label}需要 HH:MM 格式") from None
+    if not 0 <= hour < 24 or not 0 <= minute < 60:
+        raise ValueError(f"{label}不是有效时间")
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _normalize_pick_edits(scope: str, edits: Any) -> dict[str, dict]:
+    """校验逐项修改，只放行该类型允许的字段，避免借审批改到无关列。"""
+    if not edits:
+        return {}
+    if not isinstance(edits, dict):
+        raise ValueError("子项修改格式不正确")
+    allowed = PICK_EDIT_FIELDS[scope]
+    clean: dict[str, dict] = {}
+    for key, raw in edits.items():
+        if not isinstance(raw, dict):
+            raise ValueError("子项修改格式不正确")
+        fields: dict = {}
+        for field, value in raw.items():
+            if field not in allowed:
+                raise ValueError(f"不能修改字段：{field}")
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            if field == "scheduled_date":
+                day = _date_only(str(value))
+                if not day:
+                    raise ValueError("任务日期格式不正确")
+                fields[field] = day
+            elif field == "start_time":
+                fields[field] = _pick_time(value, "开始时间")
+            elif field == "duration_min":
+                try:
+                    minutes = int(value)
+                except (TypeError, ValueError):
+                    raise ValueError("时长必须是整数") from None
+                if not 1 <= minutes <= 600:
+                    raise ValueError("时长需要在 1-600 分钟之间")
+                fields[field] = minutes
+            elif field in ("start_at", "end_at"):
+                if not _parse_dt(value):
+                    raise ValueError("日程时间格式不正确")
+                fields[field] = _iso(value)
+            else:
+                fields[field] = str(value).strip()
+        if fields:
+            clean[str(key)] = fields
+    return clean
+
+
+def select_proposal_payload(kind: str, payload: dict, selection: Any = None,
+                            edits: Any = None) -> tuple[dict, list[str] | None, dict, int]:
+    """按勾选裁剪 payload，并把逐项修改合并进去。selection=None 表示全选。"""
+    items, field = proposal_pick_items(kind, payload)
+    if items is None:
+        if selection or edits:
+            raise ValueError("该提案不支持部分执行")
+        return dict(payload), None, {}, 0
+    keys = [item["key"] for item in items]
+    if selection is None:
+        chosen = keys
+    else:
+        if not isinstance(selection, (list, tuple)):
+            raise ValueError("selection 需要是数组")
+        wanted = {str(key) for key in selection}
+        chosen = [key for key in keys if key in wanted]
+        if not chosen:
+            raise ValueError("至少保留一项再提交")
+    chosen_set = set(chosen)
+    scope = items[0]["scope"] if items else "task"
+    clean_edits = {key: value for key, value in _normalize_pick_edits(scope, edits).items()
+                   if key in chosen_set}
+    merged: list[dict] = []
+    for entry in items:
+        if entry["key"] not in chosen_set:
+            continue
+        item = dict(entry["item"])
+        patch = clean_edits.get(entry["key"]) or {}
+        if kind == "task_batch_update":
+            item["fields"] = {**(entry["item"].get("fields") or {}), **patch}
+        else:
+            item.update(patch)
+        merged.append(item)
+    new_payload = dict(payload)
+    new_payload[field] = merged
+    return new_payload, chosen, clean_edits, len(keys)
+
+
+def proposal_approve(proposal_id: str, selection: Any = None, edits: Any = None) -> dict:
+    """审批执行：授权 → 状态 → 版本 → 硬约束 → 一次性 → 事务 → 验证 → 日志。
+
+    selection / edits 用于批量提案的"只保留这几项 + 逐项修改后再提交"；
+    不传 selection 时按全选执行，行为与旧版一致。
+    """
+    _proposal_action_guard(proposal_id)
     with tx() as conn:
         row = _proposal_row(conn, proposal_id)
         if not row:
             raise ValueError("提案不存在")
-        if row["status"] == "applied":
-            return {"ok": True, "replayed": True, "proposal": row, "summary": "该提案此前已执行，未重复写入"}
         if row["status"] != "pending":
-            raise ValueError(f"提案状态为 {row['status']}，不能执行")
+            raise ValueError(f"提案状态为 {row['status']}，不能审批")
         if row["expires_at"] <= now_iso():
-            conn.execute("UPDATE proposals SET status='expired' WHERE id=?", (proposal_id,))
-            raise ValueError("提案已过期，请让 Agent 重新生成")
+            raise ValueError("提案已过期，不能重复审批")
 
-        summary = _apply_proposal(conn, row)
+        payload, chosen, clean_edits, total = select_proposal_payload(
+            row["kind"], row["payload"], selection, edits)
+        effective = dict(row)
+        effective["payload"] = payload
+        summary = _apply_proposal(conn, effective)
+        if chosen is not None and len(chosen) < total:
+            summary = f"{summary}（按你的勾选执行 {len(chosen)}/{total} 项）"
+        if chosen is not None:
+            diff = dict(row["diff"]) if isinstance(row["diff"], dict) else {}
+            diff["applied"] = {"selection": chosen, "edits": clean_edits, "total": total}
+            conn.execute("UPDATE proposals SET diff=? WHERE id=?",
+                         (json.dumps(diff, ensure_ascii=False), proposal_id))
 
         conn.execute(
             "UPDATE proposals SET status='applied', decided_at=?, applied_at=? WHERE id=?",
@@ -1085,10 +1244,13 @@ def proposal_approve(proposal_id: str) -> dict:
             (new_id("fb"), proposal_id, DEFAULT_USER, "accept", "one_off", now_iso()),
         )
         conn.execute("UPDATE suggestions SET status='resolved' WHERE proposal_id=?", (proposal_id,))
-        _log(conn, "lifeos_proposal_apply", {"proposal_id": proposal_id}, "success",
-             summary, proposal_id=proposal_id, after={"summary": summary})
+        _log(conn, "lifeos_proposal_apply",
+             {"proposal_id": proposal_id, "selection": chosen, "edits": clean_edits},
+             "success", summary, proposal_id=proposal_id,
+             after={"summary": summary, "selection": chosen, "edits": clean_edits})
     result = proposal_get(proposal_id) or {}
-    return {"ok": True, "replayed": False, "proposal": result, "summary": summary}
+    return {"ok": True, "replayed": False, "proposal": result, "summary": summary,
+            "selection": chosen, "edits": clean_edits}
 
 
 def _apply_proposal(conn: sqlite3.Connection, proposal: dict) -> str:
@@ -1509,6 +1671,14 @@ def audit_recent(limit: int = 30) -> list[dict]:
         row["before_state"] = loads(row.get("before_state"), None)
         row["after_state"] = loads(row.get("after_state"), None)
     return rows
+
+
+def audit_denied(tool: str, proposal_id: str, reason: str, actor: str = "ui") -> None:
+    """记录被拒绝的审批尝试；独立事务，不能影响调用方原本的错误抛出。"""
+    with tx() as conn:
+        _log(conn, tool, {"proposal_id": proposal_id}, "failed",
+             f"审批请求被拒绝：{reason}", proposal_id=proposal_id,
+             error=reason, actor=actor)
 
 
 def record_interaction(raw_text: str, channel: str, items: list[dict], result: Any,

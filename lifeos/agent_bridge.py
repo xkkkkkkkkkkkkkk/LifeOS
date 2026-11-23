@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -137,10 +138,24 @@ def _tool_traces(messages: list[dict]) -> list[dict]:
                 "tool": part.get("tool"),
                 "status": state.get("status") or "unknown",
                 "title": state.get("title") or "",
+                "proposal_id": _proposal_id_from_state(state),
                 "error": state.get("error") if isinstance(state.get("error"), str) else
                          (state.get("error") or {}).get("message") if isinstance(state.get("error"), dict) else None,
             })
     return traces
+
+
+def _proposal_id_from_state(state: dict) -> str | None:
+    """工具输出里若带 proposal_id，就把它捞出来给前端渲染确认卡。"""
+    for key in ("output", "metadata"):
+        value = state.get(key)
+        if not value:
+            continue
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        match = re.search(r'"proposal_id"\s*:\s*"([^"]+)"', text)
+        if match:
+            return match.group(1)
+    return None
 
 
 def history(session_id: str | None = None) -> dict:
@@ -210,12 +225,32 @@ def send_to_agent(text: str, session_id: str | None = None, timeout: float = 90)
             break
     if not reply:
         raise AgentUnavailable("Agent 在超时时间内没有返回内容")
+    traces = _tool_traces(messages[baseline:][-6:])
     return {
         "session_id": sid,
         "reply": reply,
         "engine": "main-agent",
-        "tools": _tool_traces(messages[baseline:][-6:]),
+        "tools": traces,
+        "proposals": _collect_proposals(traces),
     }
+
+
+def _collect_proposals(traces: list[dict]) -> list[dict]:
+    """把本轮工具调用生成的待审批提案补成完整对象，供前端直接渲染细节。"""
+    ids: list[str] = []
+    for trace in traces:
+        pid = trace.get("proposal_id")
+        if pid and pid not in ids:
+            ids.append(pid)
+    if not ids:
+        return []
+    from . import services as svc
+    out = []
+    for pid in ids:
+        item = svc.proposal_get(pid)
+        if item:
+            out.append(item)
+    return out
 
 
 def local_reply(text: str) -> dict:
@@ -234,6 +269,15 @@ def local_reply(text: str) -> dict:
     tail = ""
     if today_tasks and not is_query:
         tail = f"\n今天还有 {len(today_tasks)} 个安排，最近的是「{today_tasks[0]['title']}」。"
+    proposals = []
+    for item in result.get("results") or []:
+        proposal = item.get("proposal")
+        if isinstance(proposal, dict) and proposal.get("id"):
+            proposals.append(proposal)
+        elif item.get("proposal_id"):
+            fetched = svc.proposal_get(item["proposal_id"])
+            if fetched:
+                proposals.append(fetched)
     return {
         "session_id": None,
         "engine": "local",
@@ -241,6 +285,7 @@ def local_reply(text: str) -> dict:
         "tools": [{"tool": "lifeos_input_record", "status": "completed",
                    "title": result.get("status"), "error": None}],
         "intake": result,
+        "proposals": proposals,
     }
 
 
@@ -265,7 +310,7 @@ def agent_available(info: dict | None = None) -> bool:
 
 
 def chat(text: str, session_id: str | None = None, prefer_agent: bool = True,
-         context: str | None = None) -> dict:
+         context: str | None = None, allow_fallback: bool = True) -> dict:
     text = (text or "").strip()
     if not text:
         raise ValueError("消息为空")
@@ -278,6 +323,8 @@ def chat(text: str, session_id: str | None = None, prefer_agent: bool = True,
             f"{str(context).strip()[:800]}\n\n{text}"
         )
     if not agent_available():
+        if not allow_fallback:
+            raise AgentUnavailable(f"agent「{AGENT_NAME}」尚未加载（引擎未重启）")
         result = local_reply(text)
         result["degraded"] = True
         result["degraded_reason"] = f"agent「{AGENT_NAME}」尚未加载（引擎未重启），已用本地规则引擎"
@@ -294,6 +341,9 @@ def chat(text: str, session_id: str | None = None, prefer_agent: bool = True,
                 return send_to_agent(agent_text, None)
             except AgentUnavailable as retry_exc:
                 exc = retry_exc
+                message = str(retry_exc)
+        if not allow_fallback:
+            raise exc
         result = local_reply(text)
         result["degraded"] = True
         result["degraded_reason"] = f"Agent 暂时不可用（{message[:120]}），已用本地规则引擎"

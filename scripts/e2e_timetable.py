@@ -133,9 +133,13 @@ def main() -> int:
     check("批准后事件落库", created == len(events), f"{created} vs {len(events)}")
     check("批准返回摘要", "日程" in approved.get("summary", ""), approved.get("summary", ""))
 
-    replay = svc.proposal_approve(proposal["id"])
+    try:
+        svc.proposal_approve(proposal["id"])
+        replay_rejected = False
+    except ValueError:
+        replay_rejected = True
     after = len(svc.event_list("2026-09-01", "2027-03-01", 400))
-    check("重复批准幂等", replay.get("replayed") is True and after == created, f"{after} vs {created}")
+    check("重复批准被拒绝", replay_rejected and after == created, f"{after} vs {created}")
 
     failed = [name for name, ok, _ in checks if not ok]
     for name, ok, detail in checks:

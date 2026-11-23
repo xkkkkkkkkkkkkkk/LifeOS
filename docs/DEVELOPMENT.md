@@ -77,7 +77,7 @@ api.py / mcp_server.py  →  services.py / intake.py / health.py / pet.py  →  
 ### 4.3 幂等
 
 - 会重复触发的写操作必须带幂等键：`tasks.idempotency_key`、`proposals.idempotency_key`、课表 `title + start_at`。
-- 批准接口先检查 `status`，已应用则返回 `replayed: true`，不得重复执行。
+- 批准接口先检查 `status`：只有 `pending` 且未过期才能执行；已 `applied` / `rejected` / `expired` 的提案重复审批返回 400，不得重复执行。
 
 ### 4.4 高风险操作
 

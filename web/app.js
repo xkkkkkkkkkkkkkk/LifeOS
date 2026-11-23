@@ -65,6 +65,7 @@ const state = {
   tasks: [],
   events: [],
   proposals: [],
+  approvalCsrf: null,
   suggestions: [],
   chat: [],
   sessionId: localStorage.getItem("lifeos_session") || null,
@@ -94,6 +95,11 @@ const state = {
   dockFacing: "right",
   chatPetContext: null,
   chatDraft: "",
+  /* 批量提案的草稿：{ [proposalId]: { sel: null|string[], edits: {}, open: [] } } */
+  proposalDrafts: {},
+  proposalCache: {},
+  proposalModalId: null,
+  pickEdit: null,
   reduceMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || false,
   loading: true,
   /* 仅会话内预览，不写入 localStorage、不调用主题接口 */
@@ -256,14 +262,19 @@ function toast(message, type = "") {
   }, 3200);
 }
 
-async function api(path, { method = "GET", body, timeout = 180000 } = {}) {
+async function api(path, { method = "GET", body, timeout = 180000, headers = {} } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
+    const requestHeaders = {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(headers || {}),
+    };
     const res = await fetch(`${API}${path}`, {
       method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers: Object.keys(requestHeaders).length ? requestHeaders : undefined,
       body: body ? JSON.stringify(body) : undefined,
+      credentials: "same-origin",
       signal: controller.signal,
     });
     const data = await res.json().catch(() => ({}));
@@ -275,6 +286,14 @@ async function api(path, { method = "GET", body, timeout = 180000 } = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function approvalHeaders() {
+  if (!state.approvalCsrf) {
+    const session = await api("/api/approval/session", { timeout: 8000 });
+    state.approvalCsrf = session.csrf;
+  }
+  return { "X-LifeOS-CSRF": state.approvalCsrf };
 }
 
 /* ---------------------------------------------------------------- 数据 */
@@ -474,6 +493,16 @@ const NAV = [
 const EXTRA_ROUTES = ["chat", "pet"];
 const knownRoute = (id) => NAV.some((n) => n.id === id) || EXTRA_ROUTES.includes(id);
 
+const AGENT_ENGINE_LABELS = {
+  "main-agent": "DeepWorks Agent",
+  "local-agent": "本地 Agent",
+  "local": "本地规则模式",
+};
+
+function agentEngineLabel(engine) {
+  return AGENT_ENGINE_LABELS[engine] || "";
+}
+
 function renderNav() {
   const pending = state.overview?.stats?.pending_proposals || 0;
   $("#nav").innerHTML = NAV.map((item) => `
@@ -489,88 +518,686 @@ async function renderAgentBadge() {
   const text = $("#agent-text");
   try {
     const info = await api("/api/agent/status", { timeout: 8000 });
-    if (info.available) {
-      dot.className = "dot ok";
-      text.textContent = info.label || "Agent 已连接";
-      text.title = info.base || "";
-    } else {
-      dot.className = "dot warn";
-      text.textContent = info.label || "本地模式（Agent 未连接）";
-      text.title = info.error || "";
-    }
+    const label = agentEngineLabel(info.engine) || info.label || "Agent 状态未知";
+    dot.className = info.engine === "main-agent" && info.available !== false ? "dot ok" : "dot warn";
+    text.textContent = `${label}${info.degraded ? "（降级）" : ""}`;
+    text.title = info.error || info.base || "";
   } catch {
     dot.className = "dot warn";
-    text.textContent = "本地模式";
+    text.textContent = "Agent 状态未知";
   }
 }
 
 /* ---------------------------------------------------------------- 组件 */
+const PROPOSAL_KIND_LABEL = {
+  plan_create: "新建目标与计划",
+  plan_adjust: "调整计划节奏",
+  task_update: "修改任务",
+  task_batch_update: "批量调整任务",
+  task_delete: "删除任务",
+  goal_update: "修改目标",
+  event_create: "新建日程",
+  event_update: "修改日程",
+  event_cancel: "取消日程",
+  event_batch: "导入课表",
+  memory_confirm: "确认记忆",
+};
+
+const PROPOSAL_FIELD_LABEL = {
+  title: "标题",
+  description: "描述",
+  category: "分类",
+  status: "状态",
+  priority: "优先级",
+  success_criteria: "成功标准",
+  start_date: "开始日期",
+  target_date: "目标日期",
+  deadline_at: "截止时间",
+  scheduled_date: "安排日期",
+  start_time: "开始时间",
+  end_time: "结束时间",
+  start_at: "开始",
+  end_at: "结束",
+  duration_min: "时长",
+  min_duration_min: "最短时长",
+  location: "地点",
+  all_day: "全天",
+  kind: "类型",
+  impact_level: "影响程度",
+  goal_id: "所属目标",
+};
+
+const PRIORITY_LABEL = { 1: "低", 2: "中", 3: "较高", 4: "高", 5: "紧急" };
+
+function proposalKindLabel(kind) {
+  return PROPOSAL_KIND_LABEL[kind] || "待确认变更";
+}
+
+function proposalFieldLabel(key) {
+  return PROPOSAL_FIELD_LABEL[key] || key;
+}
+
+function fmtDayValue(value) {
+  const d = toDate(value);
+  if (!d) return String(value ?? "—");
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEK_CN[d.getDay()]}`;
+}
+
+function fmtDateTimeValue(value) {
+  const text = String(value ?? "").replace("T", " ");
+  if (!text) return "—";
+  const day = fmtDayValue(text.slice(0, 10));
+  const time = text.slice(11, 16);
+  return time ? `${day} ${time}` : day;
+}
+
+function fmtTimeRange(startAt, endAt) {
+  const s = String(startAt ?? "").replace("T", " ");
+  const e = String(endAt ?? "").replace("T", " ");
+  if (!s) return "—";
+  const day = fmtDayValue(s.slice(0, 10));
+  const st = s.slice(11, 16);
+  const et = e.slice(11, 16);
+  if (!st) return day;
+  return `${day} ${st}${et ? ` - ${et}` : ""}`;
+}
+
+function fmtProposalValue(key, value) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return value.length ? value.join("、") : "—";
+  if (typeof value === "object") return JSON.stringify(value);
+  if (key === "priority") return PRIORITY_LABEL[Number(value)] || String(value);
+  if (key === "duration_min" || key === "min_duration_min") return `${value} 分钟`;
+  if (key === "all_day") return Number(value) ? "全天" : "不设全天";
+  if (key === "start_at" || key === "end_at") return fmtDateTimeValue(value);
+  if (key === "start_time" || key === "end_time") {
+    const text = String(value);
+    return text.includes("T") ? fmtDateTimeValue(text) : text;
+  }
+  if (["scheduled_date", "start_date", "target_date", "deadline_at", "date"].includes(key)) {
+    return fmtDayValue(value);
+  }
+  return String(value);
+}
+
+function proposalTarget(title) {
+  const text = String(title || "");
+  const idx = text.search(/[:：]/);
+  return idx >= 0 ? text.slice(idx + 1).trim() : text;
+}
+
+function pdRow(label, value) {
+  return `<div class="pd-row"><span class="pd-k">${esc(label)}</span><span class="pd-v">${esc(value)}</span></div>`;
+}
+
+function pdBlock(label, rows) {
+  if (!rows) return "";
+  return `<div class="pd-block"><div class="pd-block-title">${esc(label)}</div>${rows}</div>`;
+}
+
+function pdFieldTable(before, after) {
+  const keys = [];
+  for (const key of Object.keys(after || {})) keys.push(key);
+  for (const key of Object.keys(before || {})) if (!keys.includes(key)) keys.push(key);
+  if (!keys.length) return "";
+  const rows = keys.map((key) => `
+    <tr>
+      <td class="pd-field">${esc(proposalFieldLabel(key))}</td>
+      <td class="pd-before">${esc(fmtProposalValue(key, (before || {})[key]))}</td>
+      <td class="pd-after">${esc(fmtProposalValue(key, (after || {})[key]))}</td>
+    </tr>`).join("");
+  return `<div class="pd-table-wrap"><table class="pd-table">
+    <thead><tr><th>项目</th><th>现在</th><th>批准后</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
+
+function taskPreview(tasks, limit = 5) {
+  const list = tasks || [];
+  if (!list.length) return "";
+  const rows = list.slice(0, limit).map((t) => {
+    const when = [fmtDayValue(t.scheduled_date || t.date), t.start_time,
+      t.duration_min ? `${t.duration_min} 分钟` : ""].filter(Boolean).join(" · ");
+    return `<li><span class="pd-li-main">${esc(t.title || t.task_title || "任务")}</span>
+      <span class="pd-li-meta">${esc(when)}</span></li>`;
+  }).join("");
+  const rest = list.length - Math.min(list.length, limit);
+  return `<ul class="pd-list">${rows}${rest > 0
+    ? `<li class="pd-more">还有 ${rest} 个任务，批准后可在目标详情里查看完整计划</li>` : ""}</ul>`;
+}
+
 function proposalCard(p, { compact = false } = {}) {
   const title = p.title || "待确认变更";
-  const diff = describeProposal(p);
+  rememberProposal(p);
+  const d = describeProposal(p);
+  if (p._decided) {
+    const approved = p._decided === "approved";
+    return `
+    <div class="proposal decided">
+      <div class="p-head">${icon(approved ? "check" : "alert", "icon icon-sm")}
+        <span class="p-title">${esc(title)}</span>
+        <span class="badge ${approved ? "ok" : "warn"}" style="margin-left:auto">${approved ? "已批准执行" : "已拒绝"}</span>
+      </div>
+      <div class="p-body">${d.summary}</div>
+    </div>`;
+  }
+  const items = pickItems(p);
+  const selected = items.length ? pickSelection(p).length : 0;
+  const approveLabel = items.length ? `提交所选（${selected}）` : "同意并执行";
   return `
-    <div class="proposal" data-proposal="${esc(p.id)}">
+    <div class="proposal" data-proposal="${esc(p.id)}" data-compact="${compact ? "1" : "0"}">
       <div class="p-head">${icon("alert", "icon icon-sm")}
         <span class="p-title">${esc(title)}</span>
         <span class="badge warn" style="margin-left:auto">待确认</span>
       </div>
-      <div class="p-body">${diff.summary}</div>
-      ${compact ? "" : diff.block}
-      <div class="p-actions">
-        <button class="btn primary small" data-action="approve-proposal" data-id="${esc(p.id)}">${icon("check", "icon icon-sm")} 同意执行</button>
-        <button class="btn small" data-action="reject-proposal" data-id="${esc(p.id)}">先不要</button>
-        ${compact ? "" : `<button class="btn ghost small" data-action="view-proposal" data-id="${esc(p.id)}">查看细节</button>`}
+      <div class="p-body">${d.summary}</div>
+      ${d.detail ? `<div class="p-detail${items.length ? "" : compact ? " compact" : ""}">${d.detail}</div>` : ""}
+      ${items.length ? picksBlock(p, { compact }) : ""}
+      <div class="p-actions${items.length ? " with-pick" : ""}">
+        ${items.length ? picksBar(p) : ""}
+        <div class="pa-btns">
+          <button class="btn primary small" data-action="approve-proposal" data-id="${esc(p.id)}"
+            ${items.length && !selected ? "disabled" : ""}>${icon("check", "icon icon-sm")} ${approveLabel}</button>
+          <button class="btn small" data-action="reject-proposal" data-id="${esc(p.id)}">先不要</button>
+          <button class="btn ghost small" data-action="view-proposal" data-id="${esc(p.id)}">查看完整详情</button>
+        </div>
       </div>
+      <div class="p-foot">${esc(proposalKindLabel(p.kind))} · 批准后由你在此页面确认并立即写入本机数据；Agent 不能代你审批</div>
     </div>`;
+}
+
+function markProposalDecided(id, status) {
+  let changed = false;
+  for (const message of state.chat || []) {
+    for (const proposal of message.proposals || []) {
+      if (proposal.id === id) {
+        proposal._decided = status;
+        changed = true;
+      }
+    }
+  }
+  if (changed) render();
+  return changed;
 }
 
 function describeProposal(p) {
   const payload = p.payload || {};
+  const diff = (p.diff && typeof p.diff === "object") ? p.diff : {};
+  const modified = Boolean(diff.modified);
+  const diffBefore = (!modified && diff.before && typeof diff.before === "object") ? diff.before : {};
+  const diffAfter = (!modified && diff.after && typeof diff.after === "object") ? diff.after : {};
   const kind = p.kind || "";
   let summary = "这是一项需要你确认的变更。";
-  let block = "";
+  let detail = "";
+
   if (kind === "plan_create") {
-    const tasks = payload.tasks || [];
     const goal = payload.goal || {};
-    summary = `新建目标「${esc(goal.title || "")}」，生成 ${tasks.length} 个任务` +
-      (tasks[0] ? `（${esc(tasks[0].scheduled_date)} 起，每次 ${tasks[0].duration_min} 分钟）` : "") + "。";
-    block = `<div class="diff"><div><div class="dk">目标</div>${esc(goal.title || "—")}</div>
-      <div><div class="dk">计划</div>${esc((payload.plan || {}).strategy || "—")}</div></div>`;
+    const plan = payload.plan || {};
+    const tasks = payload.tasks || [];
+    const first = tasks[0] || {};
+    summary = `将新建目标「${esc(goal.title || "")}」，并生成 ${tasks.length} 个任务。`;
+    detail = pdBlock("将要写入", [
+      pdRow("目标", goal.title || "—"),
+      goal.category ? pdRow("分类", goal.category) : "",
+      pdRow("周期", `${fmtDayValue(goal.start_date)} → ${fmtDayValue(goal.target_date)}`),
+      first.duration_min ? pdRow("每次时长", `${first.duration_min} 分钟`) : "",
+      first.start_time ? pdRow("固定时间", first.start_time) : "",
+      plan.strategy ? pdRow("计划策略", plan.strategy) : "",
+      goal.success_criteria ? pdRow("成功标准", goal.success_criteria) : "",
+    ].join(""));
   } else if (kind === "plan_adjust") {
     const tasks = payload.tasks || [];
-    summary = `调整计划节奏：${esc(payload.strategy || "")}，生成 ${tasks.length} 个新任务，旧的未完成任务会保留为历史。`;
-    block = `<div class="diff"><div><div class="dk">调整前</div>${esc((p.diff || {}).before?.strategy || "原计划")}</div>
-      <div><div class="dk">调整后</div>${esc(payload.strategy || "")}</div></div>`;
+    const first = tasks[0] || {};
+    summary = `会把计划改为每天 ${first.duration_min || "?"} 分钟，替换后续 ${tasks.length} 个任务。`;
+    detail = pdBlock("调整内容", [
+      pdRow("目标", diff.title || proposalTarget(p.title)),
+      pdRow("调整前", (diffBefore.strategy || "原计划")),
+      pdRow("调整后", payload.strategy || "—"),
+      pdRow("新任务", `${tasks.length} 个 · ${fmtDayValue(payload.start_date)} 起`),
+      pdRow("旧任务", "从今天起未完成的任务会被新计划替代，历史记录保留"),
+    ].join(""));
   } else if (kind === "task_update") {
-    const f = payload.fields || {};
-    summary = `修改任务时间：${Object.entries(f).map(([k, v]) => `${k} → ${v}`).join("，")}`;
+    const fields = payload.fields || {};
+    const target = diff.title || proposalTarget(p.title);
+    summary = `将修改任务「${esc(target)}」的 ${Object.keys(fields).length} 项内容。`;
+    detail = pdBlock("修改对象", [
+      pdRow("任务", target),
+      diff.goal_title ? pdRow("所属目标", diff.goal_title) : "",
+      modified ? pdRow("说明", "已按你的修改更新，下面是新的改法") : "",
+    ].join("")) + pdFieldTable(diffBefore, fields);
   } else if (kind === "goal_update") {
-    const f = payload.fields || {};
-    summary = `修改目标：${Object.entries(f).map(([k, v]) => `${k} → ${v}`).join("，")}`;
+    const fields = payload.fields || {};
+    const target = diff.title || proposalTarget(p.title);
+    summary = `将修改目标「${esc(target)}」的 ${Object.keys(fields).length} 项内容。`;
+    detail = pdBlock("修改对象", pdRow("目标", target)) + pdFieldTable(diffBefore, fields);
   } else if (kind === "event_update") {
-    const f = payload.fields || {};
-    summary = `修改日程时间：${Object.entries(f).map(([k, v]) => `${k} → ${v}`).join("，")}`;
+    const fields = payload.fields || {};
+    const target = diff.title || proposalTarget(p.title);
+    summary = `将修改日程「${esc(target)}」的时间/内容。`;
+    detail = pdBlock("修改对象", pdRow("日程", target)) + pdFieldTable(diffBefore, fields);
   } else if (kind === "event_cancel") {
-    summary = `取消日程「${esc((p.diff || {}).before?.title || "")}」`;
+    const before = diffBefore;
+    const target = before.title || proposalTarget(p.title);
+    summary = `将取消日程「${esc(target)}」。`;
+    detail = pdBlock("将要取消", [
+      pdRow("日程", target),
+      pdRow("原时间", fmtTimeRange(before.start_at, before.end_at)),
+      before.location ? pdRow("地点", before.location) : "",
+      pdRow("取消后", "日历中标记为已取消，记录保留，可追溯"),
+    ].join(""));
   } else if (kind === "task_batch_update") {
-    summary = `批量调整 ${(payload.changes || []).length} 个任务的时间`;
+    const changes = payload.changes || [];
+    summary = `将调整 ${changes.length} 个任务的安排。`;
+    detail = "";
   } else if (kind === "event_batch") {
     const courses = payload.courses || [];
     const events = payload.events || [];
     const term = payload.term || {};
-    summary = `导入课表：${courses.length} 门课，从 ${esc(term.start || "")} 起 ${term.weeks || 18} 周，共 ${events.length} 个日程。`;
-    block = `<div class="course-list">${courses.map(courseChip).join("")}</div>`;
+    summary = `将导入 ${courses.length} 门课，展开为 ${events.length} 个日程。`;
+    detail = pdBlock("导入范围", [
+      pdRow("学期开始", fmtDayValue(term.start)),
+      pdRow("周数", `${term.weeks || 18} 周`),
+      pdRow("日程总数", `${events.length} 个`),
+      diff.first ? pdRow("首个日程", fmtDateTimeValue(diff.first)) : "",
+      diff.last ? pdRow("最后日程", fmtDateTimeValue(diff.last)) : "",
+    ].join(""));
   } else if (kind === "memory_confirm") {
-    summary = `记住：${esc((payload.memory || {}).content || "")}`;
+    const memory = payload.memory || {};
+    summary = `将长期记住：${esc(memory.content || "")}`;
+    detail = pdBlock("记忆内容", [
+      pdRow("内容", memory.content || "—"),
+      memory.key ? pdRow("分类", memory.key) : "",
+      memory.type ? pdRow("类型", memory.type) : "",
+      memory.source_type ? pdRow("来源", memory.source_type) : "",
+    ].join(""));
+  } else {
+    const fields = payload.fields || diffAfter || {};
+    summary = `将执行一项「${esc(proposalKindLabel(kind))}」变更。`;
+    detail = pdFieldTable(diffBefore, fields) || pdBlock("变更内容",
+      pdRow("摘要", JSON.stringify(payload).slice(0, 400)));
   }
-  return { summary, block };
+
+  return { summary, detail };
 }
+
+/* --------------------------------------------- 批量提案：勾选与逐项修改 */
+
+function pickItems(p) {
+  const payload = p.payload || {};
+  if (p.kind === "plan_create" || p.kind === "plan_adjust") {
+    return (payload.tasks || []).map((task, index) => ({
+      key: `t${index}`, scope: "task", item: task, group: "",
+      title: task.title || `任务 ${index + 1}`,
+    }));
+  }
+  if (p.kind === "task_batch_update") {
+    return (payload.changes || []).map((change) => {
+      const before = change.before || {};
+      const fields = change.fields || {};
+      return {
+        key: String(change.task_id), scope: "task", group: "",
+        item: { ...before, ...fields },
+        title: change.title || change.task_id,
+      };
+    });
+  }
+  if (p.kind === "event_batch") {
+    return (payload.events || []).map((event, index) => ({
+      key: `e${index}`, scope: "event", item: event, index,
+      group: event.title || "未命名课程",
+      title: event.title || "未命名课程",
+    }));
+  }
+  return [];
+}
+
+function taskMeta(task) {
+  const day = fmtDayValue(task.scheduled_date || task.date);
+  const time = task.start_time ? ` ${task.start_time}` : "";
+  const duration = task.duration_min ? ` · ${task.duration_min} 分钟` : "";
+  const place = task.location ? ` · ${task.location}` : "";
+  return `${day}${time}${duration}${place}`;
+}
+
+function eventMeta(event) {
+  const start = String(event.start_at || "").replace("T", " ");
+  const end = String(event.end_at || "").replace("T", " ");
+  const day = start.slice(5, 10).replace("-", "/");
+  const st = start.slice(11, 16);
+  const et = end.slice(11, 16);
+  const d = toDate(start.slice(0, 10));
+  const week = d ? WEEK_CN[d.getDay()] : "";
+  const when = st ? `${day} ${week} ${st}${et ? `-${et}` : ""}` : day;
+  return [when.trim(), event.location || ""].filter(Boolean).join(" · ");
+}
+
+function pickDraft(p) {
+  if (!state.proposalDrafts) state.proposalDrafts = {};
+  let draft = state.proposalDrafts[p.id];
+  if (!draft) {
+    draft = { sel: null, edits: {}, closed: [] };
+    state.proposalDrafts[p.id] = draft;
+  }
+  if (!Array.isArray(draft.closed)) draft.closed = [];
+  if (!draft.edits || typeof draft.edits !== "object") draft.edits = {};
+  return draft;
+}
+
+function pickAllKeys(p) { return pickItems(p).map((item) => item.key); }
+
+function pickIsOn(p, key) {
+  const draft = pickDraft(p);
+  return draft.sel === null || draft.sel.includes(key);
+}
+
+function pickSelection(p) {
+  const draft = pickDraft(p);
+  const all = pickAllKeys(p);
+  return draft.sel === null ? all : all.filter((key) => draft.sel.includes(key));
+}
+
+function pickEffective(p, item) {
+  const draft = pickDraft(p);
+  return { ...item.item, ...(draft.edits[item.key] || {}) };
+}
+
+function pickSetAll(p, on) {
+  pickDraft(p).sel = on ? null : [];
+  refreshPickUi(p);
+}
+
+function pickSetOne(p, key, on) {
+  const draft = pickDraft(p);
+  const all = pickAllKeys(p);
+  const current = new Set(draft.sel === null ? all : draft.sel);
+  if (on) current.add(key); else current.delete(key);
+  draft.sel = all.filter((item) => current.has(item));
+  refreshPickUi(p);
+}
+
+function pickSetGroup(p, group, on) {
+  const draft = pickDraft(p);
+  const all = pickAllKeys(p);
+  const current = new Set(draft.sel === null ? all : draft.sel);
+  for (const item of pickItems(p)) {
+    if (item.group !== group) continue;
+    if (on) current.add(item.key); else current.delete(item.key);
+  }
+  draft.sel = all.filter((item) => current.has(item));
+  refreshPickUi(p);
+}
+
+function pickInvert(p) {
+  const draft = pickDraft(p);
+  const all = pickAllKeys(p);
+  const current = new Set(draft.sel === null ? all : draft.sel);
+  draft.sel = all.filter((key) => !current.has(key));
+  refreshPickUi(p);
+}
+
+function togglePickGroup(p, group) {
+  const draft = pickDraft(p);
+  draft.closed = draft.closed.includes(group)
+    ? draft.closed.filter((value) => value !== group)
+    : [...draft.closed, group];
+  refreshPickUi(p);
+}
+
+function toLocalInput(value) {
+  const text = String(value || "");
+  return text.length >= 16 ? text.slice(0, 16) : text;
+}
+
+function coursePattern(p, group, groupItems) {
+  if (!groupItems.length) return group || "";
+  const first = pickEffective(p, groupItems[0]);
+  const start = String(first.start_at || "").replace("T", " ");
+  const end = String(first.end_at || "").replace("T", " ");
+  const day = toDate(start.slice(0, 10));
+  const weekday = day ? WEEK_CN[day.getDay()] : "";
+  const time = start.slice(11, 16) + (end.slice(11, 16) ? `-${end.slice(11, 16)}` : "");
+  const dates = new Set(groupItems.map((item) => (
+    String(pickEffective(p, item).start_at || "").slice(0, 10)
+  )).filter(Boolean));
+  const place = first.location || "";
+  return [weekday, time, dates.size ? `${dates.size} 次` : "", place].filter(Boolean).join(" · ");
+}
+
+function picksBlock(p, { compact = false } = {}) {
+  const items = pickItems(p);
+  if (!items.length) return "";
+  const draft = pickDraft(p);
+  const grouped = p.kind === "event_batch";
+  const groups = new Map();
+  if (grouped) {
+    for (const item of items) {
+      if (!groups.has(item.group)) groups.set(item.group, []);
+      groups.get(item.group).push(item);
+    }
+  }
+  const row = (item) => {
+    const effective = pickEffective(p, item);
+    const changed = Boolean(draft.edits[item.key]);
+    const on = pickIsOn(p, item.key);
+    const meta = item.scope === "event" ? eventMeta(effective) : taskMeta(effective);
+    const label = grouped ? `第 ${Number(item.index || 0) + 1} 次` : item.title;
+    return `<li class="p-pick-item ${on ? "" : "off"}${changed ? " edited" : ""}" title="${esc(meta)}">
+      <input type="checkbox" id="pick-${esc(p.id)}-${esc(item.key)}"
+        data-action="pick-item" data-id="${esc(p.id)}" data-key="${esc(item.key)}" ${on ? "checked" : ""} />
+      <label class="pi-main" for="pick-${esc(p.id)}-${esc(item.key)}">
+        <span class="pi-title">${esc(label)}</span>
+        <span class="pi-meta">${changed ? "已改 · " : ""}${esc(meta)}</span>
+      </label>
+      ${changed
+        ? `<button class="btn ghost tiny" data-action="undo-pick" data-id="${esc(p.id)}" data-key="${esc(item.key)}">撤销</button>`
+        : `<button class="btn ghost tiny" data-action="edit-pick" data-id="${esc(p.id)}" data-key="${esc(item.key)}">改</button>`}
+    </li>`;
+  };
+  let list;
+  if (grouped) {
+    list = [...groups.entries()].map(([group, groupItems]) => {
+      const onCount = groupItems.filter((item) => pickIsOn(p, item.key)).length;
+      const open = !draft.closed.includes(group);
+      const pattern = coursePattern(p, group, groupItems);
+      return `<div class="p-pick-group">
+        <div class="p-pick-ghead">
+          <input type="checkbox" data-action="pick-group" data-id="${esc(p.id)}"
+            data-group="${esc(group)}" ${onCount === groupItems.length ? "checked" : ""} />
+          <button class="p-pick-gname" data-action="toggle-pick-group" data-id="${esc(p.id)}"
+            data-group="${esc(group)}" aria-expanded="${open}" title="${esc(pattern)}">
+            <span class="pg-title">${esc(group)}</span>
+            <span class="p-pick-gmeta">${esc(pattern)}</span>
+            <span class="tiny muted">${onCount}/${groupItems.length}</span>
+            ${icon("chevron-right", "icon icon-xs")}
+          </button>
+        </div>
+        ${open ? `<ul class="p-pick-list">${groupItems.map(row).join("")}</ul>` : ""}
+      </div>`;
+    }).join("");
+  } else {
+    list = `<ul class="p-pick-list">${items.map(row).join("")}</ul>`;
+  }
+  return `<div class="p-pick${compact ? " compact" : ""}">
+    <div class="p-pick-tip">未勾选的条目不会写入；点「改」可先调整这一项的时间或时长。</div>
+    ${list}
+  </div>`;
+}
+
+function picksBar(p) {
+  const items = pickItems(p);
+  if (!items.length) return "";
+  const selected = pickSelection(p).length;
+  return `<div class="p-pick-bar">
+    <label class="p-pick-all"><input type="checkbox" data-action="pick-all" data-id="${esc(p.id)}"
+      data-total="${items.length}" data-selected="${selected}" ${selected === items.length ? "checked" : ""} /> 全选</label>
+    <span class="p-pick-count">已选 <b>${selected}</b>/${items.length}</span>
+    <button class="btn ghost tiny" data-action="invert-pick" data-id="${esc(p.id)}">反选</button>
+  </div>`;
+}
+
+function syncPickIndeterminate() {
+  for (const box of document.querySelectorAll('input[data-action="pick-all"]')) {
+    const total = Number(box.dataset.total || 0);
+    const selected = Number(box.dataset.selected || 0);
+    box.indeterminate = selected > 0 && selected < total;
+  }
+}
+
+function rememberProposal(p) {
+  if (!p || !p.id) return p;
+  state.proposalCache[p.id] = p;
+  return p;
+}
+
+function findProposalSync(id) {
+  if (state.proposalCache && state.proposalCache[id]) return state.proposalCache[id];
+  const pools = [state.proposals || [],
+    (state.overview && state.overview.pending_proposals) || [],
+    ...(state.chat || []).map((message) => message.proposals || [])];
+  for (const pool of pools) {
+    const hit = pool.find((item) => item.id === id);
+    if (hit) return rememberProposal(hit);
+  }
+  return null;
+}
+
+function proposalDetailBody(p) {
+  const d = describeProposal(p);
+  const items = pickItems(p);
+  const selected = items.length ? pickSelection(p).length : 0;
+  const rationale = p.rationale || {};
+  const raw = JSON.stringify(p.payload || {}, null, 2).slice(0, 4000);
+  const expires = p.expires_at ? String(p.expires_at).replace("T", " ").slice(0, 16) : "—";
+  return `
+      <h2>${esc(p.title)}</h2>
+      <p class="m-sub">${esc(proposalKindLabel(p.kind))} · ${d.summary}</p>
+      ${d.detail}
+      ${items.length ? picksBlock(p) : ""}
+      <div class="field"><label>为什么这样建议</label>
+        <div class="small muted">${esc(rationale.trigger || "—")}${rationale.evidence ? ` · ${esc(rationale.evidence)}` : ""}
+          ${rationale.raw_text ? `<div class="tiny" style="margin-top:4px">你原话：${esc(rationale.raw_text)}</div>` : ""}</div></div>
+      <div class="field"><label>生效范围与时间</label>
+        <div class="small muted">需要你在本页面点击确认后立即执行，只影响这一条提案${items.length ? `；只写入你勾选的 ${selected} 项` : ""}；提案有效期至 ${esc(expires)}，逾期需重新生成。</div></div>
+      <details class="pd-raw"><summary>查看原始数据（排查用）</summary>
+        <pre class="small">${esc(raw)}</pre></details>
+      <div class="m-foot${items.length ? " with-pick" : ""}">
+        ${items.length ? picksBar(p) : ""}
+        <div class="pa-btns">
+          <button class="btn" data-action="reject-proposal" data-id="${esc(p.id)}">先不要</button>
+          <button class="btn primary" data-action="approve-proposal" data-id="${esc(p.id)}"
+            ${items.length && !selected ? "disabled" : ""}>${items.length ? `提交所选（${selected}）` : "同意并执行"}</button>
+        </div>
+      </div>`;
+}
+
+function refreshPickUi(p) {
+  const modal = document.querySelector("#modal-root .modal");
+  if (modal && state.proposalModalId === p.id) {
+    modal.innerHTML = proposalDetailBody(p);
+    syncPickIndeterminate();
+    return;
+  }
+  const cards = document.querySelectorAll(`.proposal[data-proposal="${p.id}"]`);
+  if (cards.length) {
+    for (const el of cards) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = proposalCard(p, { compact: el.dataset.compact === "1" }).trim();
+      const next = wrap.firstElementChild;
+      if (next) el.replaceWith(next);
+    }
+    syncPickIndeterminate();
+    return;
+  }
+  render();
+}
+
+function openPickEdit(proposalId, key) {
+  const p = findProposalSync(proposalId);
+  if (!p) { toast("找不到这条提案，刷新后再试", "err"); return; }
+  const item = pickItems(p).find((entry) => entry.key === key);
+  if (!item) return;
+  const draft = pickDraft(p);
+  const value = { ...item.item, ...(draft.edits[key] || {}) };
+  state.pickEdit = { id: proposalId, key, scope: item.scope };
+  state.proposalModalId = null;
+  const fields = item.scope === "event" ? `
+      <div class="field"><label for="pick-start">开始</label>
+        <input id="pick-start" type="datetime-local" value="${esc(toLocalInput(value.start_at))}" /></div>
+      <div class="field"><label for="pick-end">结束</label>
+        <input id="pick-end" type="datetime-local" value="${esc(toLocalInput(value.end_at))}" /></div>
+      <div class="field"><label for="pick-location">地点</label>
+        <input id="pick-location" type="text" value="${esc(value.location || "")}" /></div>`
+    : `
+      <div class="field"><label for="pick-date">日期</label>
+        <input id="pick-date" type="date" value="${esc(String(value.scheduled_date || "").slice(0, 10))}" /></div>
+      <div class="field"><label for="pick-time">开始时间</label>
+        <input id="pick-time" type="time" value="${esc(value.start_time || "")}" /></div>
+      <div class="field"><label for="pick-duration">时长（分钟）</label>
+        <input id="pick-duration" type="number" min="1" max="600" value="${esc(value.duration_min || "")}" /></div>`;
+  openModal(`
+    <h2>改这一项</h2>
+    <p class="m-sub">只改这一条；保存后它在提交时按新内容写入，其它条不受影响。</p>
+    <div class="field"><label>内容</label><div class="small">${esc(item.title)}</div></div>
+    ${fields}
+    <div class="m-foot">
+      <button type="button" class="btn" data-action="close-modal">取消</button>
+      <button type="button" class="btn primary" data-action="save-pick-edit">保存这一项</button>
+    </div>`);
+}
+
+function savePickEdit() {
+  const ctx = state.pickEdit;
+  if (!ctx) return;
+  const p = findProposalSync(ctx.id);
+  if (!p) { closeModal(); return; }
+  const fields = {};
+  if (ctx.scope === "event") {
+    const start = ($("#pick-start") || {}).value || "";
+    const end = ($("#pick-end") || {}).value || "";
+    const location = ($("#pick-location") || {}).value || "";
+    if (start) fields.start_at = start;
+    if (end) fields.end_at = end;
+    if (location) fields.location = location;
+  } else {
+    const day = ($("#pick-date") || {}).value || "";
+    const time = ($("#pick-time") || {}).value || "";
+    const duration = ($("#pick-duration") || {}).value || "";
+    if (day) fields.scheduled_date = day;
+    if (time) fields.start_time = time;
+    if (duration) fields.duration_min = Number(duration);
+  }
+  if (!Object.keys(fields).length) { toast("没有要保存的修改"); return; }
+  const draft = pickDraft(p);
+  draft.edits[ctx.key] = { ...(draft.edits[ctx.key] || {}), ...fields };
+  state.pickEdit = null;
+  closeModal();
+  toast("已记下这一项的修改，确认无误后提交所选");
+  render();
+}
+
+function undoPickEdit(proposalId, key) {
+  const p = findProposalSync(proposalId);
+  if (!p) return;
+  delete pickDraft(p).edits[key];
+  refreshPickUi(p);
+}
+
+function handlePickChange(data, checked) {
+  const p = findProposalSync(data.id);
+  if (!p) return;
+  if (data.action === "pick-all") { pickSetAll(p, checked); return; }
+  if (data.action === "pick-group") { pickSetGroup(p, data.group, checked); return; }
+  pickSetOne(p, data.key, checked);
+}
+
 
 function courseChip(c) {
   const weeks = c.weeks_start === c.weeks_end ? `第${c.weeks_start}周` : `第${c.weeks_start}-${c.weeks_end}周`;
   const parity = c.parity === "odd" ? " 单周" : c.parity === "even" ? " 双周" : "";
+  const weekday = c.weekday_label ||
+    (c.weekday ? `周${"日一二三四五六"[Number(c.weekday) % 7]}` : "");
   return `<div class="course-chip">
-    <span class="cc-when">${esc(c.weekday_label || "")} ${esc(c.start_time)}-${esc(c.end_time)}</span>
+    <span class="cc-when">${esc(weekday)} ${esc(c.start_time)}-${esc(c.end_time)}</span>
     <span class="cc-name">${esc(c.title)}</span>
     <span class="cc-meta">${weeks}${parity}${c.location ? ` · ${esc(c.location)}` : ""}</span>
   </div>`;
@@ -817,8 +1444,9 @@ function chatMessage(m) {
   const traces = (m.tools || []).filter((t) => t.tool).map((t) => `
     <span class="trace-chip ${t.error ? "err" : ""}">${icon("sparkles", "icon icon-sm")}
       ${esc((t.tool || "").replace("lifeos_", ""))}${t.status ? ` · ${esc(t.status)}` : ""}</span>`).join("");
-  const engine = m.engine === "local"
-    ? `<span class="trace-chip">本地规则引擎${m.degraded ? "（Agent 暂不可用）" : ""}</span>` : "";
+  const engineName = agentEngineLabel(m.engine);
+  const engine = engineName
+    ? `<span class="trace-chip">${engineName}${m.degraded ? " · 降级" : ""}</span>` : "";
   const proposals = (m.proposals || []).map((p) => proposalCard(p, { compact: true })).join("");
   const image = m.image ? `<img class="chat-img" src="${esc(m.image)}" alt="上传的图片">` : "";
   const courses = (m.courses || []).length
@@ -845,7 +1473,7 @@ function viewChat() {
     <header class="page-head">
       <div>
         <h1>对话</h1>
-        <p class="sub">消息会交给 Main Agent，由它调用 LifeOS 工具读写你的数据</p>
+        <p class="sub">消息默认交给 DeepWorks Agent，由它调用 LifeOS 工具；不可用时自动切换本地 Agent</p>
       </div>
       <div class="head-actions">
         <button class="btn" data-action="new-session">${icon("refresh", "icon icon-sm")} 新对话</button>
@@ -891,6 +1519,7 @@ async function sendChat(text) {
     const res = await api("/api/chat", {
       method: "POST",
       body: {
+        engine: "deepworks",
         text: outgoing,
         session_id: state.sessionId,
         pet_context: state.chatPetContext || undefined,
@@ -901,13 +1530,21 @@ async function sendChat(text) {
       localStorage.setItem("lifeos_session", res.session_id);
     }
     const proposals = [];
-    for (const r of res.intake?.results || []) {
-      if (r.proposal_id) {
+    const seen = new Set();
+    const pushProposal = (item) => {
+      if (!item || !item.id || seen.has(item.id)) return;
+      seen.add(item.id);
+      proposals.push(item);
+    };
+    for (const item of res.proposals || []) pushProposal(item);
+    if (!proposals.length) {
+      // 兜底：老版本后端只返回 intake 结果，按 proposal_id 拉一次完整提案
+      const ids = (res.intake?.results || []).map((r) => r.proposal_id).filter(Boolean);
+      if (ids.length) {
         try {
           const list = await api("/api/proposals?status=pending");
-          const found = (list.proposals || []).find((p) => p.id === r.proposal_id);
-          if (found) proposals.push(found);
-        } catch { /* 忽略 */ }
+          for (const id of ids) pushProposal((list.proposals || []).find((p) => p.id === id));
+        } catch { /* 忽略：卡片缺失不影响主流程 */ }
       }
     }
     state.chat.push({
@@ -2326,6 +2963,7 @@ function render() {
   const map = { today: viewToday, health: viewHealth, pet: viewPet, chat: viewChat, goals: viewGoals, tasks: viewTasks, calendar: viewCalendar, memory: viewMemory };
   view.innerHTML = (map[state.route] || viewToday)();
   syncAppearanceUI();
+  syncPickIndeterminate();
   if (state.route === "pet") initPetStudio();
   if (state.route === "today") initQuickNav();
   if (state.route === "memory" && !state.memoriesLoaded) {
@@ -2352,7 +2990,7 @@ function openModal(html) {
   const input = $("#modal-root input, #modal-root textarea");
   if (input) setTimeout(() => input.focus(), 30);
 }
-function closeModal() { $("#modal-root").innerHTML = ""; }
+function closeModal() { $("#modal-root").innerHTML = ""; state.proposalModalId = null; }
 
 function openQuickModal() {
   openModal(`
@@ -2550,32 +3188,21 @@ async function openProposalDetail(id) {
     const list = await api("/api/proposals?status=pending");
     const p = (list.proposals || []).find((x) => x.id === id);
     if (!p) { toast("提案已处理或不存在"); return; }
-    const d = describeProposal(p);
-    const payload = JSON.stringify(p.payload || {}, null, 2).slice(0, 3000);
-    openModal(`
-      <h2>${esc(p.title)}</h2>
-      <p class="m-sub">${esc(d.summary)}</p>
-      ${d.block}
-      <div class="field"><label>为什么这样建议</label>
-        <div class="small muted">${esc(p.rationale?.trigger || "—")}${p.rationale?.evidence ? ` · ${esc(p.rationale.evidence)}` : ""}</div></div>
-      <div class="field"><label>变更内容</label>
-        <pre class="small" style="max-height:220px;overflow:auto;background:var(--surface-soft);border:1px solid var(--line);border-radius:10px;padding:10px">${esc(payload)}</pre></div>
-      <div class="m-foot">
-        <button class="btn" data-action="reject-proposal" data-id="${esc(p.id)}">先不要</button>
-        <button class="btn primary" data-action="approve-proposal" data-id="${esc(p.id)}">同意执行</button>
-      </div>`);
+    rememberProposal(p);
+    state.proposalModalId = p.id;
+    openModal(proposalDetailBody(p));
   } catch (err) { toast(err.message, "err"); }
 }
 
 async function openSettings() {
   let health = {};
   try { health = await api("/api/health"); } catch { /* 忽略 */ }
-  const agent = await api("/api/agent/status", { timeout: 8000 }).catch(() => ({ available: false }));
+  const agent = await api("/api/agent/status", { timeout: 8000 }).catch(() => ({ engine: "", label: "" }));
   openModal(`
     <h2>演示与数据</h2>
     <p class="m-sub">所有数据保存在本地 SQLite：${esc(health.db || "data/lifeos.db")}</p>
     <div class="card card-pad" style="margin-bottom:14px">
-      <div class="small"><b>Main Agent</b>：${agent.available ? "已连接" : "未连接（自动降级本地规则）"}
+      <div class="small"><b>当前 Agent</b>：${esc(agentEngineLabel(agent.engine) || agent.label || "状态未知")}${agent.degraded ? "（降级）" : ""}
         <span class="muted">${esc(agent.base || agent.error || "")}</span></div>
       <div class="small" style="margin-top:6px"><b>数据库</b>：${health.db_exists ? "正常" : "未初始化"} · 今天 ${esc(health.today || "")}</div>
     </div>
@@ -2710,17 +3337,59 @@ async function handleAction(action, ds) {
       break;
     case "approve-proposal": {
       try {
-        const res = await api(`/api/proposals/${ds.id}/approve`, { method: "POST" });
+        const p = findProposalSync(ds.id);
+        if (!window.confirm(`确认执行「${p?.title || "这个提案"}」？执行后会立即写入本机数据。`)) break;
+        const items = p ? pickItems(p) : [];
+        const body = { confirm: true, intent: "approve" };
+        if (items.length) {
+          const draft = pickDraft(p);
+          body.selection = pickSelection(p);
+          if (Object.keys(draft.edits).length) body.edits = draft.edits;
+        }
+        const headers = await approvalHeaders();
+        const res = await api(`/api/proposals/${ds.id}/approve`, { method: "POST", body, headers });
         toast(res.summary || "已执行");
+        delete state.proposalDrafts[ds.id];
+        delete state.proposalCache[ds.id];
+        markProposalDecided(ds.id, "approved");
         closeModal();
         await refresh();
       } catch (err) { toast(err.message, "err"); }
       break;
     }
+    case "invert-pick": {
+      const p = findProposalSync(ds.id);
+      if (p) pickInvert(p);
+      break;
+    }
+    case "edit-pick": {
+      openPickEdit(ds.id, ds.key);
+      break;
+    }
+    case "undo-pick": {
+      undoPickEdit(ds.id, ds.key);
+      break;
+    }
+    case "toggle-pick-group": {
+      const p = findProposalSync(ds.id);
+      if (p) togglePickGroup(p, ds.group);
+      break;
+    }
+    case "save-pick-edit": {
+      savePickEdit();
+      break;
+    }
     case "reject-proposal": {
       try {
-        await api(`/api/proposals/${ds.id}/reject`, { method: "POST", body: { reason_code: "user_declined" } });
+        const p = findProposalSync(ds.id);
+        if (!window.confirm(`确认拒绝「${p?.title || "这个提案"}」？`)) break;
+        const headers = await approvalHeaders();
+        await api(`/api/proposals/${ds.id}/reject`, {
+          method: "POST", headers,
+          body: { reason_code: "user_declined", confirm: true, intent: "reject" },
+        });
         toast("已拒绝，我会记住这次反馈");
+        markProposalDecided(ds.id, "rejected");
         closeModal();
         await refresh();
       } catch (err) { toast(err.message, "err"); }
@@ -3080,6 +3749,8 @@ document.addEventListener("click", (event) => {
   const el = event.target.closest("[data-action]");
   if (!el) return;
   const action = el.dataset.action;
+  /* 勾选框交给 change 事件，避免 preventDefault 把勾选状态回退 */
+  if (action === "pick-item" || action === "pick-all" || action === "pick-group") return;
   if (action === "close-modal" && event.target !== el && !event.target.classList.contains("modal-backdrop")) {
     return;
   }
@@ -3262,6 +3933,11 @@ document.addEventListener("input", (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  const pickEl = event.target.closest?.("[data-action='pick-item'],[data-action='pick-all'],[data-action='pick-group']");
+  if (pickEl) {
+    handlePickChange(pickEl.dataset, event.target.checked);
+    return;
+  }
   if (event.target.id === "hr-type") syncHealthForm();
   if (event.target.id === "pet-motion") {
     setAppearance({ motion_enabled: event.target.checked });

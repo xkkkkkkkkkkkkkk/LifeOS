@@ -55,7 +55,7 @@ check("提案类型为 plan_create", pending["kind"] == "plan_create", pending["
 check("提案含 30 个任务", len(pending["payload"]["tasks"]) == 30, str(len(pending["payload"]["tasks"])))
 check("批准前没有目标", len(svc.goal_list("active")) == 0, str(len(svc.goal_list("active"))))
 
-approved = call("lifeos_proposal_approve", {"proposal_id": proposal_id})
+approved = svc.proposal_approve(proposal_id)
 check("批准返回 ok", approved.get("ok") is True, str(approved)[:200])
 goals = svc.goal_list("active")
 check("批准后目标已落库", len(goals) == 1, str(len(goals)))
@@ -66,8 +66,12 @@ check("计划版本为 v1", detail["active_plan"]["version"] == 1)
 check("任务默认 20 分钟", all(t["duration_min"] == 20 for t in detail["tasks"]))
 check("任务在早上 8 点", all(t["start_time"] == "08:00" for t in detail["tasks"]))
 
-replay = call("lifeos_proposal_approve", {"proposal_id": proposal_id})
-check("重复批准幂等，不重复建目标", replay.get("replayed") is True and len(svc.goal_list("active")) == 1)
+try:
+    svc.proposal_approve(proposal_id)
+    replay_rejected = False
+except ValueError:
+    replay_rejected = True
+check("重复批准被拒绝，不重复建目标", replay_rejected and len(svc.goal_list("active")) == 1)
 
 print("=== S2 考试周调整（20 分钟 → 5 分钟）===")
 adjust = call("lifeos_plan_adjust", {
@@ -81,7 +85,7 @@ svc.task_complete(detail["tasks"][0]["id"])
 progress_after = svc.goal_list("active")[0]["computed_progress"]
 check("完成任务后目标进度更新", progress_after > 0, str(progress_after))
 
-call("lifeos_proposal_approve", {"proposal_id": adjust_id})
+svc.proposal_approve(adjust_id)
 detail2 = svc.goal_get(goal_id)
 check("计划升级到 v2", detail2["active_plan"]["version"] == 2, str(detail2["active_plan"]["version"]))
 active_tasks = [t for t in detail2["tasks"] if t["status"] in ("todo", "doing")]
@@ -98,6 +102,28 @@ check("上下文能读到唯一活跃目标", len(ctx["goals"]) == 1)
 check("上下文包含计划版本信息", ctx["goals"][0]["title"].startswith("提高英语口语"))
 found = call("lifeos_memory_search", {"query": "考试"})
 check("记忆检索返回已确认记忆", found["count"] >= 0)
+
+print("=== S4 只保留勾选任务 + 逐项修改 ===")
+pick = call("lifeos_input_record", {
+    "text": "我想练书法，每天 15 分钟",
+    "channel": "agent",
+    "items": [{"kind": "goal", "title": "练书法", "duration_min": 15,
+               "days": 5, "start_time": "21:00"}],
+})
+pick_proposal = pick["results"][0]["proposal_id"]
+pick_tasks = svc.proposal_get(pick_proposal)["payload"]["tasks"]
+keys = [f"t{i}" for i in range(len(pick_tasks))]
+pick_done = svc.proposal_approve(
+    pick_proposal, [keys[0], keys[3]],
+    {keys[0]: {"duration_min": 5, "start_time": "21:30"}})
+check("批量提案可按勾选执行", "2/" in pick_done["summary"], pick_done["summary"])
+calligraphy = [g for g in svc.goal_list("active") if g["title"].startswith("练书法")]
+picked_count = len(svc.goal_get(calligraphy[0]["id"])["tasks"]) if calligraphy else 0
+check("未勾选的任务没有落库", bool(calligraphy) and picked_count == 2, str(picked_count))
+first_pick = svc.goal_get(calligraphy[0]["id"])["tasks"][0]
+check("逐项修改随提交生效",
+      first_pick["duration_min"] == 5 and first_pick["start_time"] == "21:30",
+      f"{first_pick['duration_min']}min @ {first_pick['start_time']}")
 
 print("=== 其他约束 ===")
 bad = call("lifeos_task_update", {"task_id": detail2["tasks"][0]["id"],

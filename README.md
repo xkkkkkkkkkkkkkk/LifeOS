@@ -3,7 +3,7 @@
 > 一个记得住你、也留得住时间的生活 Agent。
 > 目标、任务、日程、健康、记忆和一只数字宠物，全部落在本地 SQLite 里。
 
-**版本** `v0.1.0-baseline`（Git 基线，覆盖 Phase 0–4）· **数据 schema** v7 · **MCP 工具** 51 个 · **HTTP API** 68 条 · **测试断言** 102 条
+**版本** `v0.1.0-baseline`（Git 基线，覆盖 Phase 0–4）· **数据 schema** v7 · **MCP 工具** 49 个 · **HTTP API** 69 条 · **测试断言** 124 条
 
 ---
 
@@ -82,7 +82,7 @@ $env:PYTHONUTF8="1"; $env:PYTHONIOENCODING="utf-8"
 │  Web App（web/，原生 ES Modules）          Main Agent（.opencode/agents/lifeos.md） │
 │  today / goals / tasks / calendar          │ 只能调用 lifeos* 工具                │
 │  health / memory / chat / pet              │                                      │
-│        │ /api/*                            │ MCP stdio（51 tools）                │
+│        │ /api/*                            │ MCP stdio（49 tools）                │
 │        ▼                                   ▼                                      │
 │  FastAPI（lifeos/api.py，68 路由）   lifeos/mcp_server.py（JSON-RPC）              │
 │        └──────────────┬────────────────────┘                                      │
@@ -147,12 +147,14 @@ data/          lifeos.db（运行时生成，不入库）
 ```powershell
 python scripts/e2e_phase1.py      # 25 PASS  目标/计划/任务/提案/记忆/权限
 python scripts/e2e_phase2.py      # 44 PASS  健康记录/精力规则/基线/规划建议
-python scripts/e2e_phase3.py      # 20 PASS  宠物状态/成长/互动/主动关心
-python scripts/e2e_timetable.py   # 13 PASS  课表解析/展开/提案/幂等
+python scripts/e2e_phase3.py      # 23 PASS  宠物状态/成长/互动/主动关心/提案展示上下文
+python scripts/e2e_timetable.py   # 13 PASS  课表解析/展开/提案/重复审批保护
+python scripts/e2e_approval_security.py  # 10 PASS 审批权限后端 E2E
+python scripts/e2e_approval_ui.py        # 6 PASS 真实浏览器审批交互
 python scripts/smoke_mcp.py       # MCP 握手 + 工具清单 + 调用
 ```
 
-合计 **102 条断言**，全部通过。脚本使用临时数据库，不会污染 `data/lifeos.db`。
+合计 **105 条断言**，全部通过。脚本使用临时数据库，不会污染 `data/lifeos.db`。
 
 ---
 

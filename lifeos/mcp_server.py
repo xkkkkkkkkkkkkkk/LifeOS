@@ -49,7 +49,8 @@ def _proposal_reply(proposal: dict, summary: str) -> dict:
         "title": proposal.get("title"),
         "summary": summary,
         "diff": proposal.get("diff"),
-        "next": "请把提案交给用户确认；用户批准后再调用 lifeos_proposal_approve。",
+        "next": ("请把提案交给用户在 LifeOS 页面确认；Agent 不能自行调用审批，"
+                 "也不要在用户操作前声称已经执行。"),
     }
 
 
@@ -124,7 +125,8 @@ def tool_plan_adjust(args: dict) -> dict:
         expected_version=plan.get("version"),
         payload=payload,
         rationale={"trigger": args.get("reason") or "临时调整节奏"},
-        diff={"before": {"strategy": plan.get("strategy")}, "after": payload,
+        diff={"title": goal.get("title", ""),
+              "before": {"strategy": plan.get("strategy")}, "after": payload,
               "old_tasks_cancelled": "从今天起的未完成任务", "new_task_count": len(payload["tasks"])},
     )
     return _proposal_reply(proposal, f"计划将改为每天 {payload['tasks'][0]['duration_min']} 分钟，"
@@ -309,15 +311,6 @@ def tool_input_record(args: dict) -> dict:
 def tool_proposal_list(args: dict) -> dict:
     items = svc.proposal_list(args.get("status") or "pending", int(args.get("limit") or 50))
     return {"count": len(items), "proposals": items}
-
-
-def tool_proposal_approve(args: dict) -> dict:
-    return svc.proposal_approve(_req(args, "proposal_id"))
-
-
-def tool_proposal_reject(args: dict) -> dict:
-    return svc.proposal_reject(_req(args, "proposal_id"), args.get("reason_code") or "user_declined",
-                               args.get("free_text") or "", args.get("scope") or "one_off")
 
 
 def tool_daily_check(args: dict) -> dict:
@@ -658,14 +651,6 @@ TOOLS = [
     _tool("lifeos_proposal_list", "查看待审批提案。", {"status": _STR, "limit": _INT},
           [], tool_proposal_list),
 
-    _tool("lifeos_proposal_approve",
-          "【仅当用户明确同意后调用】执行提案：事务内校验版本与硬约束，幂等。",
-          {"proposal_id": _STR}, ["proposal_id"], tool_proposal_approve),
-
-    _tool("lifeos_proposal_reject", "拒绝提案并记录反馈。",
-          {"proposal_id": _STR, "reason_code": _STR, "free_text": _STR, "scope": _STR},
-          ["proposal_id"], tool_proposal_reject),
-
     _tool("lifeos_daily_check", "每日检查：过期提案、冲突、逾期任务、停滞目标，并生成建议。",
           {}, [], tool_daily_check),
 
@@ -847,8 +832,8 @@ def handle_message(message: dict) -> dict | None:
             "instructions": (
                 "LifeOS 是用户的个人生活 Agent。回答前先调用 lifeos_context_retrieve 或 "
                 "lifeos_memory_search；健康/精力/睡眠相关先调用 lifeos_health_context_retrieve。"
-                "写入高风险变更只生成提案，等用户批准后再调用 "
-                "lifeos_proposal_approve，且不要提前声称已完成。"
+                "写入高风险变更只生成提案，并提示用户到 LifeOS 页面亲自确认；"
+                "你没有审批工具，不能代替用户执行提案，也不要在用户操作前声称已完成。"
             ),
         })
 

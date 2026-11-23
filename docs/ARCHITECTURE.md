@@ -22,7 +22,7 @@ Windows / Python 3.14.7
 │   └── lifeos.api:app           127.0.0.1:8848（默认）
 │       ├── /api/*               68 条 HTTP 路由
 │       └── /*                   web/ 静态文件（index.html + ES Modules）
-├── lifeos/mcp_server.py         stdio JSON-RPC，51 个工具（由 opencode 拉起）
+├── lifeos/mcp_server.py         stdio JSON-RPC，49 个工具（由 opencode 拉起）
 └── data/lifeos.db               SQLite（WAL）+ data/backups/
 ```
 
@@ -178,7 +178,7 @@ lifeos agent 决定调用工具
 
 1. `proposals.idempotency_key` 唯一，重复创建返回同一条。
 2. `tasks.idempotency_key` 唯一，计划重复展开不会产生重复任务。
-3. 批准时先检查 `status`，重复批准直接返回已应用结果（课表 102 条事件重复批准仍是 102 条）。
+3. 批准时先检查 `status`；只有 `pending` 且未过期才能执行，已 `applied` / `rejected` / `expired` 重复审批返回 400（课表 102 条事件不会翻倍）。
 
 ---
 
@@ -235,7 +235,7 @@ confidence    = f(覆盖维度数, 数据新鲜度)
 产出：{title, kind:'study', start_at, end_at, location}
 ```
 
-去重键为 `title + start_at`，因此同一份课表多次导入或重复批准不会翻倍。
+去重键为 `title + start_at`；同一份课表多次导入会去重，重复审批同一提案会被拒绝，因此不会翻倍。
 
 ---
 

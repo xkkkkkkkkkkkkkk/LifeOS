@@ -6,13 +6,17 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import os
+import secrets
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import Body, FastAPI, File, Form, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,6 +35,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / ".deepworks" / "tmp" / "uploads"
 MAX_UPLOAD = 12 * 1024 * 1024
 ALLOWED_SUFFIX = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".pdf"}
+DEFAULT_CHAT_ENGINE = "deepworks"
 
 app = FastAPI(title="LifeOS", version="0.3.0", docs_url="/api/docs")
 app.add_middleware(
@@ -46,6 +51,96 @@ def _startup() -> None:
 @app.exception_handler(ValueError)
 def _value_error(_request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+
+
+# ---------------------------------------------------------------- 用户审批凭证
+# 审批不是普通写接口：Agent 可以生成提案，但只有本机页面里的用户能执行。
+# 这里用「HttpOnly 签名 Cookie + 同源请求头 + 显式 confirm」三件套，
+# 把审批从「知道 proposal_id 就能 POST」改成「必须由用户当前浏览器发起」。
+
+APPROVAL_COOKIE = "lifeos_approval"
+APPROVAL_HEADER = "X-LifeOS-CSRF"
+APPROVAL_TTL_SECONDS = 3600
+APPROVAL_SECRET = (
+    os.environ.get("LIFEOS_APPROVAL_SECRET", "").encode("utf-8")
+    or secrets.token_bytes(32)
+)
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _approval_signature(nonce: str) -> str:
+    return hmac.new(APPROVAL_SECRET, nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _approval_nonce(token: str | None) -> str | None:
+    if not token or "." not in token:
+        return None
+    nonce, signature = token.rsplit(".", 1)
+    if not hmac.compare_digest(signature, _approval_signature(nonce)):
+        return None
+    return nonce
+
+
+def _is_browser_fetch(request: Request) -> bool:
+    """浏览器同源 fetch 才有的请求头；普通 curl/Agent HTTP 调用没有。"""
+    return (
+        request.headers.get("sec-fetch-site") == "same-origin"
+        and request.headers.get("sec-fetch-mode") in ("cors", "same-origin")
+    )
+
+
+def _is_same_origin(request: Request) -> bool:
+    origin = request.headers.get("origin") or request.headers.get("referer") or ""
+    if not origin:
+        return False
+    parsed = urlparse(origin)
+    host = request.headers.get("host", "").lower()
+    hostname = (parsed.hostname or "").lower()
+    return bool(host) and parsed.netloc.lower() == host and hostname in _LOCAL_HOSTS
+
+
+def _audit_denied(tool: str, proposal_id: str, reason: str) -> None:
+    try:
+        svc.audit_denied(tool, proposal_id, reason)
+    except Exception:  # noqa: BLE001 - 审计失败不能掩盖原来的 403
+        pass
+
+
+def _deny_approval(proposal_id: str, action: str, reason: str) -> None:
+    _audit_denied(f"lifeos_proposal_{action}", proposal_id, reason)
+    raise HTTPException(status_code=403, detail="审批请求未通过用户授权校验，已拒绝")
+
+
+def _require_user_approval(request: Request, proposal_id: str, action: str,
+                           payload: Any) -> None:
+    if action not in ("approve", "reject"):
+        _deny_approval(proposal_id, action, "未知审批动作")
+    if not _is_browser_fetch(request):
+        _deny_approval(proposal_id, action, "不是浏览器同源请求")
+    if not _is_same_origin(request):
+        _deny_approval(proposal_id, action, "请求来源不是当前 LifeOS 页面")
+    nonce = _approval_nonce(request.cookies.get(APPROVAL_COOKIE))
+    csrf = request.headers.get(APPROVAL_HEADER) or ""
+    if not nonce or not csrf or not hmac.compare_digest(nonce, csrf):
+        _deny_approval(proposal_id, action, "审批会话缺失或 CSRF 校验失败")
+    if not isinstance(payload, dict) or payload.get("confirm") is not True:
+        _deny_approval(proposal_id, action, "缺少明确的 confirm=true")
+    if str(payload.get("intent") or "") != action:
+        _deny_approval(proposal_id, action, "审批意图与接口不一致")
+
+
+@app.get("/api/approval/session")
+def approval_session(request: Request) -> JSONResponse:
+    if not _is_browser_fetch(request):
+        raise HTTPException(status_code=403, detail="审批会话只能由本机页面获取")
+    nonce = secrets.token_urlsafe(32)
+    token = f"{nonce}.{_approval_signature(nonce)}"
+    response = JSONResponse({"ok": True, "csrf": nonce, "expires_in": APPROVAL_TTL_SECONDS})
+    response.set_cookie(
+        APPROVAL_COOKIE, token, max_age=APPROVAL_TTL_SECONDS, httponly=True,
+        samesite="strict", path="/",
+    )
+    return response
 
 
 def _range(date_from: str | None, date_to: str | None, days: int = 7) -> tuple[str, str]:
@@ -147,7 +242,8 @@ def goal_adjust(goal_id: str, payload: dict = Body(...)) -> dict:
         target_type="plan", target_id=plan.get("id"),
         expected_version=plan.get("version"), payload=plan_payload,
         rationale={"trigger": payload.get("reason") or "临时调整节奏"},
-        diff={"before": {"strategy": plan.get("strategy")}, "after": plan_payload,
+        diff={"title": goal.get("title", ""),
+              "before": {"strategy": plan.get("strategy")}, "after": plan_payload,
               "new_task_count": len(plan_payload["tasks"])},
     )
     return {"ok": True, "proposal": proposal}
@@ -457,15 +553,28 @@ def proposals(status: str | None = "pending") -> dict:
 
 
 @app.post("/api/proposals/{proposal_id}/approve")
-def proposal_approve(proposal_id: str) -> dict:
-    return {"ok": True, **svc.proposal_approve(proposal_id)}
+def proposal_approve(proposal_id: str, request: Request,
+                     payload: dict = Body(default={})) -> dict:
+    _require_user_approval(request, proposal_id, "approve", payload)
+    try:
+        return {"ok": True, **svc.proposal_approve(
+            proposal_id, payload.get("selection"), payload.get("edits"))}
+    except ValueError as exc:
+        _audit_denied("lifeos_proposal_approve", proposal_id, str(exc))
+        raise
 
 
 @app.post("/api/proposals/{proposal_id}/reject")
-def proposal_reject(proposal_id: str, payload: dict = Body(default={})) -> dict:
-    return {"ok": True, "proposal": svc.proposal_reject(
-        proposal_id, payload.get("reason_code") or "user_declined",
-        payload.get("free_text") or "", payload.get("scope") or "one_off")}
+def proposal_reject(proposal_id: str, request: Request,
+                    payload: dict = Body(default={})) -> dict:
+    _require_user_approval(request, proposal_id, "reject", payload)
+    try:
+        return {"ok": True, "proposal": svc.proposal_reject(
+            proposal_id, payload.get("reason_code") or "user_declined",
+            payload.get("free_text") or "", payload.get("scope") or "one_off")}
+    except ValueError as exc:
+        _audit_denied("lifeos_proposal_reject", proposal_id, str(exc))
+        raise
 
 
 @app.post("/api/proposals/{proposal_id}/modify")
@@ -507,13 +616,35 @@ async def chat(payload: dict = Body(...)) -> dict:
             context = "；".join(parts)[:800]
     elif isinstance(pet_ctx, str):
         context = pet_ctx.strip()[:800]
-    # 默认走网页端独立 Agent；需要复用 DeepWorks 主 Agent 时传 engine=deepworks
-    engine = str(payload.get("engine") or os.environ.get("LIFEOS_CHAT_ENGINE") or "local").lower()
+    # 默认进入 DeepWorks 托管的 lifeos Agent；显式 engine=local 才走本地独立 Agent。
+    engine = str(
+        payload.get("engine") or os.environ.get("LIFEOS_CHAT_ENGINE") or DEFAULT_CHAT_ENGINE
+    ).lower()
     if engine == "deepworks":
-        result = await asyncio.to_thread(
-            agent_bridge.chat, text, payload.get("session_id"),
-            bool(payload.get("prefer_agent", True)), context=context,
-        )
+        try:
+            result = await asyncio.to_thread(
+                agent_bridge.chat, text, payload.get("session_id"),
+                bool(payload.get("prefer_agent", True)), context=context,
+                allow_fallback=False,
+            )
+        except agent_bridge.AgentUnavailable as bridge_exc:
+            # 保留本地 Agent 作为备用：DeepWorks 不可用时先切本地 Agent，
+            # 本地 Agent 也不可用时才退回规则引擎。
+            try:
+                result = await asyncio.to_thread(
+                    agent_local.chat, text, payload.get("session_id"), context=context,
+                )
+                result["degraded"] = True
+                result["degraded_reason"] = (
+                    f"DeepWorks Agent 不可用（{bridge_exc}），已切换到本地 Agent"
+                )
+            except agent_local.AgentUnavailable as local_exc:
+                result = await asyncio.to_thread(agent_bridge.local_reply, text)
+                result["degraded"] = True
+                result["degraded_reason"] = (
+                    f"DeepWorks Agent 不可用（{bridge_exc}）；"
+                    f"本地 Agent 不可用（{local_exc}），已用本地规则模式"
+                )
         return {"ok": True, **result}
     try:
         result = await asyncio.to_thread(
@@ -632,23 +763,34 @@ async def chat_history(session_id: str | None = None) -> dict:
 
 
 def _chat_engine() -> str:
-    return str(os.environ.get("LIFEOS_CHAT_ENGINE") or "local").lower()
+    return str(os.environ.get("LIFEOS_CHAT_ENGINE") or DEFAULT_CHAT_ENGINE).lower()
+
+
+def _local_agent_status() -> dict:
+    info = agent_local.available()
+    if info.get("available"):
+        return {"ok": True, "engine": "local-agent", "label": "本地 Agent", **info}
+    # 规则引擎始终可用，因此 available 表示“还能不能对话”，engine 表示实际走哪条链路。
+    return {"ok": True, "engine": "local", "label": "本地规则模式", **info, "available": True}
 
 
 @app.get("/api/agent/status")
 async def agent_status() -> dict:
     if _chat_engine() != "deepworks":
-        info = agent_local.available()
-        return {"ok": True, "label": ("独立 Agent 已连接" if info["available"]
-                                     else "本地模式（未配置模型）"),
-                "engine": "local-agent", **info}
+        return _local_agent_status()
     try:
         info = await asyncio.to_thread(agent_bridge.workspace_info)
-        return {"ok": True, "available": True, "engine": "deepworks",
-                "label": "Main Agent 已连接", "base": info["base"], "workspace": info["id"]}
+        if not await asyncio.to_thread(agent_bridge.agent_available, info):
+            raise agent_bridge.AgentUnavailable(f"agent「{agent_bridge.AGENT_NAME}」尚未加载")
+        return {"ok": True, "available": True, "engine": "main-agent",
+                "label": "DeepWorks Agent", "base": info["base"], "workspace": info["id"]}
     except Exception as exc:  # noqa: BLE001
-        return {"ok": True, "available": False, "engine": "deepworks",
-                "label": "本地模式（Agent 未连接）", "error": str(exc)}
+        local = agent_local.available()
+        if local.get("available"):
+            return {"ok": True, "engine": "local-agent", "label": "本地 Agent",
+                    "degraded": True, "error": str(exc), **local}
+        return {"ok": True, "engine": "local", "label": "本地规则模式",
+                "degraded": True, "error": str(exc), **local, "available": True}
 
 
 @app.post("/api/daily-check")

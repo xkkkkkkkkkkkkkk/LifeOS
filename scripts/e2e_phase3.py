@@ -184,6 +184,35 @@ def main() -> None:
           and restored["xp"] >= 59,
           json.dumps(restored, ensure_ascii=False))
 
+    # 13. 提案展示上下文：前端卡片需要标题与前后值才能说清"会写入什么"
+    goal = services.goal_create_direct({
+        "title": "提案展示校验", "start_date": "2026-11-16", "target_date": "2026-12-16",
+    })
+    task = services.task_create_direct({
+        "title": "口语练习", "scheduled_date": "2026-11-17", "duration_min": 20,
+        "goal_id": goal["id"],
+    })
+    task_prop = services.task_update(task["id"], {"scheduled_date": "2026-11-18"},
+                                     {"trigger": "往后挪一天"})
+    check("任务改期提案带标题与所属目标",
+          task_prop["diff"].get("title") == "口语练习"
+          and task_prop["diff"].get("goal_title") == "提案展示校验",
+          json.dumps(task_prop["diff"], ensure_ascii=False)[:140])
+
+    event = services.event_create_direct({
+        "title": "看牙", "start_at": "2026-11-19T15:00:00",
+        "end_at": "2026-11-19T16:00:00", "location": "口腔医院",
+    })
+    cancel = services.event_cancel_proposal(event["id"], {"trigger": "临时有事"})
+    check("取消日程提案带原时间与地点",
+          bool(cancel["diff"]["before"].get("end_at"))
+          and cancel["diff"]["before"].get("location") == "口腔医院",
+          json.dumps(cancel["diff"]["before"], ensure_ascii=False)[:140])
+
+    upd = services.goal_update_proposal(goal["id"], {"target_date": "2026-12-31"},
+                                       {"trigger": "延长一个月"})
+    check("目标修改提案带目标标题", upd["diff"].get("title") == "提案展示校验")
+
     failed = [name for name, ok, _ in RESULTS if not ok]
     print("\n" + "=" * 64)
     print(f"Phase 3 验收：{len(RESULTS) - len(failed)}/{len(RESULTS)} 通过")

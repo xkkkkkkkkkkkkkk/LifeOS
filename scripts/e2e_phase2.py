@@ -138,7 +138,7 @@ check("提案类型 task_batch_update", proposal["kind"] == "task_batch_update",
 print("  提案:", proposal["title"], "变更", len(proposal["payload"]["changes"]))
 check("批准前任务未变", svc.task_get(paper["id"])["scheduled_date"] == TODAY)
 
-call("lifeos_proposal_approve", {"proposal_id": proposal["id"]})
+svc.proposal_approve(proposal["id"])
 check("论文任务顺延到明天", svc.task_get(paper["id"])["scheduled_date"] == TOMORROW)
 check("论文任务没有被删除", svc.task_get(paper["id"])["status"] in ("todo", "doing"))
 check("口语练习缩到 10 分钟",
@@ -168,7 +168,7 @@ check("daily_check 带健康块", "health" in check_ctx)
 check("低精力产生建议", "low_energy" in kinds, str(kinds))
 
 print("=== 工具面 ===")
-check("MCP 工具总数不少于 37（Phase 3 已扩展到 51）", len(mcp_server.TOOLS) >= 37,
+check("MCP 工具总数不少于 37（当前 49）", len(mcp_server.TOOLS) >= 37,
       str(len(mcp_server.TOOLS)))
 health_tools = [t["name"] for t in mcp_server.TOOLS if "health" in t["name"] or "energy" in t["name"]]
 check("健康相关工具 9 个", len(health_tools) == 9, str(health_tools))

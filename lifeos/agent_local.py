@@ -224,6 +224,12 @@ def _run_tool(name: str, raw_args: str) -> tuple[dict, dict]:
             result = {"result": result}
         trace["title"] = str((result or {}).get("summary") or (result or {}).get("status") or "")[:80] \
             if isinstance(result, dict) else ""
+        proposal_id = None
+        if isinstance(result, dict):
+            nested = result.get("proposal") if isinstance(result.get("proposal"), dict) else {}
+            proposal_id = result.get("proposal_id") or nested.get("id")
+        if proposal_id:
+            trace["proposal_id"] = proposal_id
         return result, trace
     except Exception as exc:  # noqa: BLE001 - 工具异常回填给模型，让它解释
         trace.update(status="error", error=str(exc))
@@ -372,7 +378,20 @@ def chat(text: str, session_id: str | None = None, timeout: float = REQUEST_TIME
                  if traces else "我没能生成回复，换个说法再试一次？")
 
     _save_message(sid, "assistant", reply, {"tools": traces} if traces else None)
-    return {"session_id": sid, "reply": reply, "engine": "local-agent", "tools": traces}
+    proposals: list[dict] = []
+    seen_ids: list[str] = []
+    for trace in traces:
+        pid = trace.get("proposal_id")
+        if pid and pid not in seen_ids:
+            seen_ids.append(pid)
+    if seen_ids:
+        from . import services as svc
+        for pid in seen_ids:
+            item = svc.proposal_get(pid)
+            if item:
+                proposals.append(item)
+    return {"session_id": sid, "reply": reply, "engine": "local-agent", "tools": traces,
+            "proposals": proposals}
 
 
 if __name__ == "__main__":  # 手动试跑：python -m lifeos.agent_local "今天有什么安排"

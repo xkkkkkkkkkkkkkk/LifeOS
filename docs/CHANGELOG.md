@@ -12,6 +12,21 @@
 
 ## [Unreleased]
 
+### 安全
+
+- **审批权限收口**：移除 MCP `lifeos_proposal_approve` / `lifeos_proposal_reject`（工具数 51 → 49），Agent 只能生成提案，不能代替用户批准或拒绝；`initialize` 指令与提案返回文案同步改为「请用户到 LifeOS 页面确认」。
+- **HTTP 审批授权**：`POST /api/proposals/{id}/approve|reject` 现在必须同时具备 HttpOnly 签名 Cookie（`GET /api/approval/session` 下发）、同源 `Origin`/`Referer`、`Sec-Fetch-Site: same-origin`、`X-LifeOS-CSRF` 与显式 `confirm: true` + `intent`；缺少任一项返回 403，直接 HTTP 调用不能绕过。
+- **一次性审批**：已 `applied` / `rejected` / `expired` 的提案重复审批统一返回 400；过期状态在独立事务落库，避免被错误回滚；成功、拒绝与未授权尝试都会写入 `execution_logs`。
+- **前端确认**：批准/拒绝前显示确认文案，请求自动获取 CSRF token；提案卡片底部明确「由你在此页面确认，Agent 不能代你审批」；静态资源缓存版本更新为 `20261123a`。
+- **验收**：`scripts/e2e_approval_security.py` 10 PASS（8 项核心 E2E + 会话/审计），`scripts/e2e_approval_ui.py` 6 PASS；截图见 `outputs/lifeos-approval-security/`，报告见 `docs/approval-security-report.md`。
+
+### 新增
+
+- 对话中的提案确认卡升级：先展示"具体会写入什么"（目标与周期、计划策略、任务预览、字段级前后对比、课程清单），再让人决定同意或拒绝；详情弹窗补充建议依据、有效期、原始数据，并在处理后把卡片切成已批准/已拒绝状态。
+- 批量提案卡片改为"一行一条"：勾选框、内容（时间·地点·时长）、"改"按钮在同一行，不再把只读课程清单和勾选清单上下各排一遍；"全选 / 已选 N/M / 反选"移到卡片左下角与提交按钮同排，勾选时只局部替换卡片，不再整页重绘。
+- 批量提案支持"只保留勾选的子项 + 逐项修改后统一提交"：新建/调整计划（`plan_create` / `plan_adjust`）可按任务勾选，批量改期（`task_batch_update`）可按任务勾选，课表导入（`event_batch`）可按课程分组勾选；每一条都能单独改日期、开始时间、时长（日程可改起止与地点），保存后随勾选一起提交。后端 `lifeos_proposal_approve` 新增 `selection` / `edits` 参数，未传时保持全选语义，审计与 `diff.applied` 记录实际执行范围。
+- 提案 `diff` 补充 `title` / `goal_title` 等展示上下文；本地 Agent 与 Main Agent 链路都会把本轮生成的提案随聊天响应返回，前端直接渲染确认卡。
+
 ### 计划中
 
 - 统一 FastAPI `version` 字段与 Git tag，避免两套版本口径。
