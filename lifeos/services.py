@@ -8,11 +8,13 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
 from .db import (
-    connect, dumps, loads, new_id, now_iso, read, row_to_dict, rows_to_dicts,
-    today_str, tx,
+    connect, dumps, get_meta, loads, new_id, now_iso, read, row_to_dict, rows_to_dicts,
+    set_meta, today_str, tx,
 )
 
 DEFAULT_USER = "u_demo"
+NAME_MAX_LEN = 24
+REGISTERED_META_KEY = "user_registered"
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -33,6 +35,62 @@ def _ensure_user(conn: sqlite3.Connection, user_id: str = DEFAULT_USER) -> str:
             (user_id, "小井", "Asia/Shanghai", now_iso()),
         )
     return user_id
+
+
+# ---------------------------------------------------------------- 用户资料
+# 单用户本地应用，没有登录体系：用户名只用于称呼，不参与鉴权。
+# 是否「注册过」用 meta 标记，而不是新增列，老库无需迁移。
+
+def _clean_name(name: Any) -> str:
+    if not isinstance(name, str):
+        raise ValueError("名字必须是文本")
+    text = " ".join(name.split())
+    if not text:
+        raise ValueError("名字不能为空")
+    if len(text) > NAME_MAX_LEN:
+        raise ValueError(f"名字最多 {NAME_MAX_LEN} 个字符")
+    if any(ord(ch) < 32 for ch in text):
+        raise ValueError("名字里不能有控制字符")
+    return text
+
+
+def user_profile() -> dict:
+    # 只读：上下文检索会频繁调用，不在这里抢写锁。
+    with read() as conn:
+        row = conn.execute(
+            "SELECT id, display_name, timezone, created_at FROM users WHERE id=?",
+            (DEFAULT_USER,),
+        ).fetchone()
+    profile = row_to_dict(row) or {}
+    name = profile.get("display_name") or "小井"
+    return {
+        "id": profile.get("id") or DEFAULT_USER,
+        "name": name,
+        "display_name": name,
+        "timezone": profile.get("timezone") or "Asia/Shanghai",
+        "created_at": profile.get("created_at"),
+        "registered": get_meta(REGISTERED_META_KEY) == "1",
+    }
+
+
+def user_register(name: Any) -> dict:
+    """首次填写用户名：写入昵称并标记已注册。"""
+    text = _clean_name(name)
+    with tx() as conn:
+        _ensure_user(conn)
+        conn.execute("UPDATE users SET display_name=? WHERE id=?", (text, DEFAULT_USER))
+    set_meta(REGISTERED_META_KEY, "1")
+    return user_profile()
+
+
+def user_update_name(name: Any) -> dict:
+    # 设置页修改用户名；填过名字就视为已完成初次登记。
+    text = _clean_name(name)
+    with tx() as conn:
+        _ensure_user(conn)
+        conn.execute("UPDATE users SET display_name=? WHERE id=?", (text, DEFAULT_USER))
+    set_meta(REGISTERED_META_KEY, "1")
+    return user_profile()
 
 
 def _fts_upsert(conn: sqlite3.Connection, memory_id: str, key: str, content: str) -> None:
@@ -530,6 +588,8 @@ def timetable_import(courses: list[dict], term_start: str | None = None,
         clean_courses.append({
             "title": str(course["title"]).strip()[:40],
             "weekday": weekday,
+            # 清洗后仍保留中文星期，提案卡片和聊天回复都直接用它
+            "weekday_label": timetable.WEEKDAY_LABEL.get(weekday, f"周{weekday}"),
             "start_time": course.get("start_time") or "08:00",
             "end_time": course.get("end_time") or "09:40",
             "weeks_start": int(course.get("weeks_start") or 1),
@@ -1588,6 +1648,7 @@ def context_retrieve(date_from: str | None = None, date_to: str | None = None) -
         "now": now_iso(),
         "today": today_str(),
         "timezone": "Asia/Shanghai",
+        "user": user_profile(),
         "range": {"from": date_from, "to": date_to},
         "goals": goals,
         "tasks": task_list(date_from, date_to),

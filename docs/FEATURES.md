@@ -213,7 +213,8 @@
 
 | 能力 | 入口 | 说明 |
 | --- | --- | --- |
-| 今日总览 | `GET /api/overview`、`GET /api/context` | 聚合目标、任务、日程、提案、精力，一次请求渲染首页 |
+| 今日总览 | `GET /api/overview`、`GET /api/context` | 聚合用户称呼、目标、任务、日程、提案、精力，一次请求渲染首页 |
+| 用户称呼 | `GET /api/user`、`POST /api/user/register`、`PATCH /api/user` | 首次启动填写、设置页可改；写入 `users.display_name`，Agent 用 `context.user.name` 称呼 |
 | 每日检查 | `POST /api/daily-check`、`lifeos_daily_check` | 过期提案、冲突、逾期任务、停滞目标 → 建议 |
 | 主动建议 | `GET /api/suggestions`、`lifeos_suggestion_list` | 带冷却与忽略状态 |
 | 审计日志 | `GET /api/logs`、`lifeos_audit_recent` | 操作、前后状态、时间 |

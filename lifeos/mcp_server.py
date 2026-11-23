@@ -550,8 +550,8 @@ _BOOL = {"type": "boolean"}
 
 TOOLS = [
     _tool("lifeos_context_retrieve",
-          "读取用户当前上下文：活跃目标、近期任务、日程、已确认记忆、待审批提案、冲突与建议。"
-          "回答任何关于用户生活的问题前，先调用它。",
+          "读取用户当前上下文：用户称呼、活跃目标、近期任务、日程、已确认记忆、待审批提案、冲突与建议。"
+          "回答任何关于用户生活的问题前，先调用它；用返回的 user.name 称呼用户。",
           {"date_from": _STR, "date_to": _STR}, [], tool_context_retrieve),
 
     _tool("lifeos_goal_create",
@@ -833,6 +833,7 @@ def handle_message(message: dict) -> dict | None:
             "instructions": (
                 "LifeOS 是用户的个人生活 Agent。回答前先调用 lifeos_context_retrieve 或 "
                 "lifeos_memory_search；健康/精力/睡眠相关先调用 lifeos_health_context_retrieve。"
+                "context_retrieve 返回的 user.name 是用户希望被称呼的名字，自然使用即可。"
                 "写入高风险变更只生成提案，并提示用户到 LifeOS 页面亲自确认；"
                 "你没有审批工具，不能代替用户执行提案，也不要在用户操作前声称已完成。"
             ),

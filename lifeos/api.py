@@ -206,6 +206,24 @@ def overview() -> dict:
     }
 
 
+# ---------------------------------------------------------------- 用户
+# 单用户本地应用：没有账号密码，用户名只用来称呼用户。
+
+@app.get("/api/user")
+def user_get() -> dict:
+    return {"ok": True, **svc.user_profile()}
+
+
+@app.post("/api/user/register")
+def user_register(payload: dict = Body(...)) -> dict:
+    return {"ok": True, "user": svc.user_register(payload.get("name"))}
+
+
+@app.patch("/api/user")
+def user_update(payload: dict = Body(...)) -> dict:
+    return {"ok": True, "user": svc.user_update_name(payload.get("name"))}
+
+
 # ---------------------------------------------------------------- 目标
 
 @app.get("/api/goals")
@@ -670,6 +688,27 @@ def _store_upload(upload: UploadFile, data: bytes) -> Path:
     return path
 
 
+def _course_brief(course: dict) -> str:
+    """把一门课压成一行文案；字段缺失时降级显示，绝不抛错。"""
+    weekday = course.get("weekday_label")
+    if not weekday:
+        try:
+            weekday = timetable_mod.WEEKDAY_LABEL[int(course.get("weekday") or 0)]
+        except (KeyError, TypeError, ValueError):
+            weekday = ""
+    start = str(course.get("start_time") or "")
+    end = str(course.get("end_time") or "")
+    time_text = f"{start}-{end}" if (start or end) else ""
+    when = " ".join(part for part in (weekday, time_text) if part)
+    title = str(course.get("title") or "未命名课程")
+    line = f"· {title}" if not when else f"· {when} {title}"
+    if course.get("location"):
+        line += f" @ {course['location']}"
+    if course.get("dates"):
+        line += f"（指定日期 {len(course['dates'])} 天）"
+    return line
+
+
 def _parse_timetable(path: Path, term_start: str | None, total_weeks: int) -> dict:
     data = ocr_mod.extract(str(path))
     parsed = timetable_mod.parse(data["blocks"], data["width"], data["height"])
@@ -740,13 +779,19 @@ async def chat_image(file: UploadFile = File(...), text: str = Form(""),
         svc.timetable_import, parsed["courses"], parsed["term"]["start"],
         parsed["term"]["weeks"], parsed["text"][:2000], "chat_image",
     )
-    lines = [f"· {c['weekday_label']} {c['start_time']}-{c['end_time']} {c['title']}"
-             + (f" @ {c['location']}" if c.get("location") else "")
-             for c in result["courses"]]
-    reply = (f"我从课表里读出 {len(result['courses'])} 条安排：\n" + "\n".join(lines)
-             + f"\n\n学期起始 {parsed['term']['start']}（按最早的上课日期反推），"
-             f"展开成 {result['total_events']} 个日程。"
-             "有错的地方直接告诉我哪一条，我改完再写进日历。")
+    # 到这里提案已经落库；回复文案只是展示层，拼装失败也不能把成功结果变成 500
+    try:
+        lines = [_course_brief(course) for course in result.get("courses") or []]
+    except Exception:  # noqa: BLE001 - 文案不影响已经生成的提案
+        lines = []
+    if lines:
+        reply = (f"我从课表里读出 {len(lines)} 条安排：\n" + "\n".join(lines)
+                 + f"\n\n学期起始 {parsed['term']['start']}（按最早的上课日期反推），"
+                 f"展开成 {result['total_events']} 个日程。"
+                 "有错的地方直接告诉我哪一条，我改完再写进日历。")
+    else:
+        reply = (f"课表已经解析完成，展开成 {result['total_events']} 个日程，"
+                 "导入提案已生成，确认后就会写进日历；有错的地方直接告诉我。")
     return {"ok": True, "recognized": True, "reply": reply, "file": path.name,
             "proposal": result["proposal"], "courses": result["courses"],
             "total_events": result["total_events"], "preview": result["preview"],

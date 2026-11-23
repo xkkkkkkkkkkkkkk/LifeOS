@@ -491,6 +491,8 @@ html[data-theme="dark"] .pill.work { background: #292c38; color: #b9bfd6; border
 .msg.user .bubble { background: var(--primary); color: #fff; border-radius: 16px 4px 16px 16px; border: 1px solid var(--primary); }
 .msg.user .avatar { background: #0c2537; color: #fff; }
 .bubble { padding: 11px 14px; box-shadow: var(--shadow-sm); font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+.chat-engine-line { margin: 0 0 5px 2px; }
+.chat-engine-line .trace-chip { background: var(--primary-soft); color: var(--primary-ink); border-color: transparent; font-weight: 600; }
 .trace { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 .trace-chip {
   font-size: 11.5px; padding: 2px 8px; border-radius: 999px;

@@ -60,6 +60,9 @@ function loadFloatingPrefs() {
 
 const state = {
   route: "today",
+  user: null,
+  userWelcomeShown: false,
+  modalLocked: false,
   overview: null,
   goals: [],
   tasks: [],
@@ -246,6 +249,27 @@ function greeting() {
   if (h < 14) return "中午好";
   if (h < 18) return "下午好";
   return "晚上好";
+}
+
+/* ---------------------------------------------------------------- 用户 */
+async function loadUser() {
+  try {
+    state.user = await api("/api/user", { timeout: 8000 });
+  } catch {
+    /* 读取失败时保留兜底称呼，不阻塞页面 */
+  }
+  return state.user;
+}
+
+function userName() {
+  const name = state.user?.name;
+  return typeof name === "string" && name.trim() ? name : "小井";
+}
+
+function maybeWelcome() {
+  if (!state.user || state.user.registered || state.userWelcomeShown) return;
+  state.userWelcomeShown = true;
+  openWelcomeModal();
 }
 
 function toast(message, type = "") {
@@ -470,13 +494,14 @@ function scheduleAppearanceSync() {
 
 async function refresh() {
   try {
-    await Promise.all([loadOverview(), loadTasksAndEvents(), loadHealth(), loadPet()]);
+    await Promise.all([loadUser(), loadOverview(), loadTasksAndEvents(), loadHealth(), loadPet()]);
   } catch (err) {
     toast(err.message, "err");
   } finally {
     state.loading = false;
     render();
     renderAgentBadge();
+    maybeWelcome();
   }
 }
 
@@ -1261,7 +1286,7 @@ function viewToday() {
     <header class="page-head home-head">
       <div>
         <p class="eyebrow"><span class="dot"></span>${dayLabel(today)} · ${esc(today)}</p>
-        <h1>${greeting()}，小井</h1>
+        <h1>${greeting()}，${esc(userName())}</h1>
         <p class="sub">按自己的节奏，先做好眼前这一件。</p>
       </div>
       <div class="head-actions">
@@ -1446,7 +1471,9 @@ function chatMessage(m) {
       ${esc((t.tool || "").replace("lifeos_", ""))}${t.status ? ` · ${esc(t.status)}` : ""}</span>`).join("");
   const engineName = agentEngineLabel(m.engine);
   const engine = engineName
-    ? `<span class="trace-chip">${engineName}${m.degraded ? " · 降级" : ""}</span>` : "";
+    ? `<span class="trace-chip${m.degraded ? " err" : ""}" title="${esc(m.degraded_reason || "")}">${engineName}${m.degraded ? " · 已降级" : ""}</span>` : "";
+  const engineLine = m.role === "agent" && engine
+    ? `<div class="chat-engine-line">${engine}</div>` : "";
   const proposals = (m.proposals || []).map((p) => proposalCard(p, { compact: true })).join("");
   const image = m.image ? `<img class="chat-img" src="${esc(m.image)}" alt="上传的图片">` : "";
   const courses = (m.courses || []).length
@@ -1456,9 +1483,10 @@ function chatMessage(m) {
       <div class="avatar">${m.role === "user" ? "我" : "井"}</div>
       <div>
         ${image}
+        ${engineLine}
         <div class="bubble">${esc(m.text)}</div>
         ${courses}
-        ${(traces || engine) ? `<div class="trace">${engine}${traces}</div>` : ""}
+        ${traces ? `<div class="trace">${traces}</div>` : ""}
         ${proposals ? `<div style="margin-top:10px">${proposals}</div>` : ""}
       </div>
     </div>`;
@@ -1467,13 +1495,13 @@ function chatMessage(m) {
 function viewChat() {
   const msgs = state.chat.length ? state.chat : [{
     role: "agent",
-    text: "我是井井。你直接说想做什么就行——比如“未来一个月每天练 20 分钟口语”，或者“周三下午四点去看牙”。\n需要改动长期计划时，我会先给你一张确认卡，不会擅自改。",
+    text: `我是井井。${userName()}，你直接说想做什么就行——比如“未来一个月每天练 20 分钟口语”，或者“周三下午四点去看牙”。\n需要改动长期计划时，我会先给你一张确认卡，不会擅自改。`,
   }];
   return `
     <header class="page-head">
       <div>
         <h1>对话</h1>
-        <p class="sub">消息默认交给 DeepWorks Agent，由它调用 LifeOS 工具；不可用时自动切换本地 Agent</p>
+        <p class="sub">每条回复会标注实际响应的 Agent：DeepWorks Agent、本地 Agent 或本地规则；DeepWorks 不可用时自动降级</p>
       </div>
       <div class="head-actions">
         <button class="btn" data-action="new-session">${icon("refresh", "icon icon-sm")} 新对话</button>
@@ -1549,9 +1577,13 @@ async function sendChat(text) {
     }
     state.chat.push({
       role: "agent", text: res.reply || "（没有返回内容）",
-      tools: res.tools || [], engine: res.engine, degraded: res.degraded, proposals,
+      tools: res.tools || [], engine: res.engine, degraded: res.degraded,
+      degraded_reason: res.degraded_reason, proposals,
     });
-    if (res.degraded) toast("Agent 暂不可用，已用本地规则执行", "err");
+    if (res.degraded) {
+      const reason = String(res.degraded_reason || "本次由本地 Agent 响应").slice(0, 180);
+      toast(`已降级：${reason}`, "err");
+    }
   } catch (err) {
     state.chatDraft = outgoing;
     state.chat.push({ role: "agent", text: `我这边出了点问题：${err.message}` });
@@ -2984,13 +3016,36 @@ function autoGrow(el) {
 }
 
 /* ---------------------------------------------------------------- 弹层 */
-function openModal(html) {
-  $("#modal-root").innerHTML = `<div class="modal-backdrop" data-action="close-modal">
+function openModal(html, { locked = false } = {}) {
+  state.modalLocked = locked;
+  $("#modal-root").innerHTML = `<div class="modal-backdrop" ${locked ? "" : 'data-action="close-modal"'}>
     <div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
   const input = $("#modal-root input, #modal-root textarea");
   if (input) setTimeout(() => input.focus(), 30);
 }
-function closeModal() { $("#modal-root").innerHTML = ""; state.proposalModalId = null; }
+function unlockModal() { state.modalLocked = false; }
+function closeModal() {
+  if (state.modalLocked) return;
+  $("#modal-root").innerHTML = "";
+  state.proposalModalId = null;
+}
+
+function openWelcomeModal() {
+  const fallback = state.user?.name && state.user.name !== "小井" ? state.user.name : "";
+  openModal(`
+    <h2>先认识一下</h2>
+    <p class="m-sub">这是你自己的 LifeOS，数据只保存在本机。先告诉我该怎么称呼你，之后可以在设置里随时改。</p>
+    <form id="welcome-form">
+      <div class="field">
+        <label for="welcome-name">你的名字</label>
+        <input id="welcome-name" maxlength="24" required autocomplete="nickname"
+          value="${esc(fallback)}" placeholder="例如：小井" />
+      </div>
+      <div class="m-foot">
+        <button type="submit" class="btn primary">开始使用</button>
+      </div>
+    </form>`, { locked: true });
+}
 
 function openQuickModal() {
   openModal(`
@@ -3201,6 +3256,17 @@ async function openSettings() {
   openModal(`
     <h2>演示与数据</h2>
     <p class="m-sub">所有数据保存在本地 SQLite：${esc(health.db || "data/lifeos.db")}</p>
+    <form id="username-form" class="card card-pad" style="margin-bottom:14px">
+      <div class="field" style="margin-bottom:8px">
+        <label for="settings-name">怎么称呼你</label>
+        <input id="settings-name" maxlength="24" autocomplete="nickname"
+          value="${esc(userName())}" placeholder="例如：小井" />
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button type="submit" class="btn primary small">保存称呼</button>
+        <span class="tiny muted">首页和对话里都会用这个名字</span>
+      </div>
+    </form>
     <div class="card card-pad" style="margin-bottom:14px">
       <div class="small"><b>当前 Agent</b>：${esc(agentEngineLabel(agent.engine) || agent.label || "状态未知")}${agent.degraded ? "（降级）" : ""}
         <span class="muted">${esc(agent.base || agent.error || "")}</span></div>
@@ -3872,6 +3938,23 @@ document.addEventListener("submit", async (event) => {
       toast(res.created ? `${name} 来了` : "你们已经认识过啦");
       await refresh();
       location.hash = "#/pet";
+    } else if (form.id === "welcome-form") {
+      const name = $("#welcome-name").value.trim();
+      if (!name) { toast("先写个名字吧", "err"); return; }
+      const res = await api("/api/user/register", { method: "POST", body: { name } });
+      state.user = res.user;
+      unlockModal();
+      closeModal();
+      toast(`你好，${state.user?.name || name}`);
+      await refresh();
+    } else if (form.id === "username-form") {
+      const name = $("#settings-name").value.trim();
+      if (!name) { toast("名字不能为空", "err"); return; }
+      const res = await api("/api/user", { method: "PATCH", body: { name } });
+      state.user = res.user;
+      toast("称呼已更新");
+      closeModal();
+      render();
     } else if (form.id === "checkin-form") {
       const text = $("#ci-text").value.trim();
       if (!text) return;

@@ -1,6 +1,6 @@
 # LifeOS 架构说明
 
-> 适用版本 `v0.1.0-baseline` / `SCHEMA_VERSION = 7`。目标读者：接手开发或做二次集成的人。
+> 适用版本 `v0.3.2` / `SCHEMA_VERSION = 7`。目标读者：接手开发或做二次集成的人。
 
 ---
 
@@ -28,7 +28,7 @@ Windows / Python 3.14.7
 
 - 进程内没有后台调度器；"每日检查"与"主动关心"由请求触发（`POST /api/daily-check`、`GET /api/pet/suggest`）。
 - 上传与 OCR 临时文件写 `.deepworks/tmp/uploads/`（已被 Git 忽略），不进入数据库。
-- DeepWorks 侧只有一个主 Agent：`.opencode/agents/lifeos.md`，权限限定为 `lifeos*` 工具。
+- DeepWorks 侧默认使用 `.opencode/agents/lifeos.md`（权限限定为 `lifeos*` 工具）；不可用时 `agent_bridge` 自动降级到本地 Agent，每条回复都标注实际响应方与降级原因。
 
 ---
 

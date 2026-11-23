@@ -147,11 +147,21 @@ def system_prompt() -> str:
         text = re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.S)
     except OSError:
         text = "你是「井井」，LifeOS 的个人生活陪伴 Agent。"
+    try:
+        from . import services as svc
+        user_name = svc.user_profile().get("name") or "小井"
+    except Exception:  # noqa: BLE001 - 读不到资料时用中性称呼
+        user_name = ""
+    address = (
+        f'- 用户希望被称呼为「{user_name}」；自然地用这个名字称呼，不要每句都叫。\n'
+        if user_name else ""
+    )
     return (text.strip() + "\n\n"
             "## 运行环境\n"
             "你现在运行在 LifeOS 网页端，是独立 Agent，不依赖 DeepWorks。\n"
             "- 只能通过 lifeos_* 工具读写数据；不要声称自己改过文件、跑过命令。\n"
             "- 每次回答前先调用 lifeos_context_retrieve；不确定的字段不要编。\n"
+            f"{address}"
             "- 高风险操作会返回 pending_approval，这时只说明你拟了什么、等用户确认。\n"
             "- 用户纠正你时（识别错了、删掉刚才的），先确认再动数据。\n")
 
@@ -298,7 +308,8 @@ def history(session_id: str | None = None) -> dict:
             " WHERE session_id=? AND role IN ('user','assistant') ORDER BY created_at",
             (session_id,)).fetchall()
     return {"session_id": session_id,
-            "messages": [{"role": r["role"], "text": r["content"], "created": r["created_at"]}
+            "messages": [{"role": r["role"], "text": r["content"], "created": r["created_at"],
+                          "engine": "local-agent" if r["role"] == "assistant" else None}
                          for r in rows]}
 
 

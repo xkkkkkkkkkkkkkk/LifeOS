@@ -22,6 +22,8 @@ SERVER_TOKEN = os.environ.get("DEEPWORKS_SERVER_TOKEN", "")
 WORKSPACE_ID = os.environ.get("LIFEOS_WORKSPACE_ID", "ws_dd8c6914e705")
 WORKSPACE_DIR = os.environ.get("LIFEOS_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 AGENT_NAME = os.environ.get("LIFEOS_AGENT", "lifeos")
+AGENT_PROVIDER = os.environ.get("LIFEOS_AGENT_PROVIDER", "dth")
+AGENT_MODEL = os.environ.get("LIFEOS_AGENT_MODEL", "DeepSeek-V4.1-Flash")
 
 _session_cache: dict[str, str] = {}
 
@@ -161,6 +163,8 @@ def _proposal_id_from_state(state: dict) -> str | None:
 def history(session_id: str | None = None) -> dict:
     try:
         info = workspace_info()
+        if session_id and not session_id.startswith("ses_"):
+            session_id = None
         session_id = session_id or _session_cache.get(info["id"])
         if not session_id:
             return {"session_id": None, "messages": []}
@@ -175,21 +179,33 @@ def history(session_id: str | None = None) -> dict:
                 "role": role,
                 "text": text,
                 "created": (message.get("info") or {}).get("time", {}).get("created"),
+                "engine": "main-agent" if role == "assistant" else None,
             })
         return {"session_id": session_id, "messages": out}
     except AgentUnavailable as exc:
         return {"session_id": session_id, "messages": [], "error": str(exc)}
 
 
+def _agent_model() -> dict | None:
+    if not AGENT_PROVIDER or not AGENT_MODEL:
+        return None
+    return {"providerID": AGENT_PROVIDER, "modelID": AGENT_MODEL}
+
+
 def send_to_agent(text: str, session_id: str | None = None, timeout: float = 90) -> dict:
     info = workspace_info()
-    sid = session_id or _session_cache.get(info["id"])
+    # 浏览器可能还存着本地 Agent 的 cs_* 会话，不能把它当成 opencode 会话。
+    sid = session_id if session_id and session_id.startswith("ses_") else None
+    sid = sid or _session_cache.get(info["id"])
     if not sid:
         sid, info = ensure_session(info)
 
     baseline = len(_opencode(f"/session/{sid}/message", info) or [])
-    _opencode(f"/session/{sid}/prompt_async", info, "POST",
-              {"parts": [{"type": "text", "text": text}], "agent": AGENT_NAME}, timeout=30)
+    body = {"parts": [{"type": "text", "text": text}], "agent": AGENT_NAME}
+    model = _agent_model()
+    if model:
+        body["model"] = model
+    _opencode(f"/session/{sid}/prompt_async", info, "POST", body, timeout=30)
 
     start = time.time()
     reply = ""

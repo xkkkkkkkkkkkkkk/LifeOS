@@ -165,6 +165,10 @@ python scripts/smoke_mcp.py       # MCP 握手 + 工具清单 + 调用
 | `LIFEOS_PORT` | `8848` | `launch.py` 默认端口 |
 | `LIFEOS_DATA_DIR` | `<repo>/data` | 数据目录 |
 | `LIFEOS_DB_PATH` | `<data>/lifeos.db` | 数据库文件 |
+| `LIFEOS_CHAT_ENGINE` | `deepworks` | 对话首选引擎；设为 `local` 可强制本地 |
+| `LIFEOS_AGENT` | `lifeos` | DeepWorks 侧 Agent 名 |
+| `LIFEOS_AGENT_PROVIDER` | `dth` | Agent 模型 provider |
+| `LIFEOS_AGENT_MODEL` | `DeepSeek-V4.1-Flash` | Agent 模型；留空则不显式指定 |
 
 不入库的本地内容：`data/*.db`、`uploads/`（用户上传原件）、`.deepworks/`（运行时日志与临时库，可达数百 MB）、`cache/`、`opencode.jsonc`、`node_modules/`。
 
@@ -176,6 +180,7 @@ python scripts/smoke_mcp.py       # MCP 握手 + 工具清单 + 调用
 - 单用户、单机、无账号体系；不做云同步与多端冲突合并。
 - 精力规则只用于生活节奏参考，不构成医学结论。
 - 备份为本地文件复制（`POST /api/backup`），尚未做定时任务。
-- 当前版本 `0.3.1`（Git tag `v0.3.1`）；FastAPI、MCP Server 与 `lifeos.__version__` 共用同一版本号，避免口径漂移。
+- 当前版本 `0.3.2`；FastAPI、MCP Server 与 `lifeos.__version__` 共用同一版本号，避免口径漂移。
+- 对话允许多 Agent：DeepWorks Agent、本地 Agent、本地规则；每条回复上方标注实际响应方，降级时同时显示原因。
 
 完整版本记录见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)。

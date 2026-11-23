@@ -12,6 +12,27 @@
 
 ## [Unreleased]
 
+（暂无）
+
+## [0.3.2] — 2026-11-23
+
+### 新增
+
+- **用户称呼**：首次打开页面时填写「怎么称呼你」，之后可在设置页随时修改；首页问候、对话开场白与 Agent 回复都会使用该称呼，不再写死「小井」。数据复用 `users.display_name`，注册状态记在 `meta.user_registered`，老库无需迁移；新增 `GET /api/user`、`POST /api/user/register`、`PATCH /api/user`，`context_retrieve` 返回 `user.name` 供 DeepWorks Agent 与本地 Agent 共用。
+
+### 修复
+
+- **课表图片导入误报失败**：`POST /api/chat/image` 在提案已生成后组装回复文案时直接读取 `courses[].weekday_label`，而 `services.timetable_import` 清洗课程时丢弃了该字段，导致 `KeyError` 返回 500，聊天框显示「图片识别失败：请求失败（500）」但提案其实已经落库。现在服务层保留 `weekday_label`，回复文案改用缺字段即降级的 `_course_brief()`，并保证文案异常不会影响已生成提案的返回。
+- **DeepWorks 模型显式化**：`agent_bridge` 发消息时携带 `model`（默认 `dth/DeepSeek-V4.1-Flash`），避免 `lifeos` Agent 继承不可用的 `deepseek-web-search` 后超时降级；`.opencode/agents/lifeos.md` 同步写入默认模型。
+- **旧会话 ID 隔离**：网页可能残留本地 Agent 的 `cs_*` 会话；桥接层只接受 opencode 的 `ses*` 会话，遇到其他 ID 时新建会话，不再把 500 误判为 Agent 故障。
+- **多 Agent 标识**：每条 Agent 回复上方显示实际响应方（DeepWorks Agent / 本地 Agent / 本地规则）；降级时显示「已降级」并在悬停提示与 toast 中给出原因。对话页说明同步改为多 Agent 语义。
+
+### 验收
+
+- 真实 DeepWorks 直连测试：`engine=main-agent`、无 `degraded`，回复「链路正常。」
+- 模型调用返回 `providerID=dth`、`modelID=DeepSeek-V4.1-Flash`。
+- 用户称呼：12 项接口/提示词用例在临时库全部通过；`/api/user`、`/api/context`、静态资源均返回 200。
+
 ## [0.3.1] — 2026-11-23
 
 ### 安全
