@@ -465,7 +465,7 @@ def pet_state_history(date_from: str | None = None, date_to: str | None = None,
 def pet_interact(payload: dict = Body(...)) -> dict:
     return {"ok": True, **pet_mod.interact(
         payload.get("interaction_type") or "pet", payload.get("message"),
-        "web", payload.get("pet_id"),
+        payload.get("channel") or "web", payload.get("pet_id"),
     )}
 
 
@@ -848,6 +848,38 @@ def daily_check() -> dict:
 def do_backup() -> dict:
     path = backup("manual")
     return {"ok": True, "path": str(path) if path else None}
+
+
+# ---------------------------------------------------------------- 桌面宠物
+
+@app.get("/api/desktop-pet/status")
+def desktop_pet_status() -> dict:
+    from . import desktop_pet as dp
+
+    return {"ok": True, **dp.status()}
+
+
+@app.post("/api/desktop-pet/start")
+def desktop_pet_start(payload: dict = Body(default={})) -> dict:
+    from . import desktop_pet as dp
+
+    result = dp.start_background(payload.get("port"))
+    return {"ok": bool(result.get("ok")), **result}
+
+
+@app.post("/api/desktop-pet/stop")
+def desktop_pet_stop() -> dict:
+    from . import desktop_pet as dp
+
+    return {"ok": True, **dp.stop_background()}
+
+
+@app.put("/api/desktop-pet/config")
+@app.post("/api/desktop-pet/config")
+def desktop_pet_config(payload: dict = Body(...)) -> dict:
+    from . import desktop_pet as dp
+
+    return {"ok": True, **dp.update_config(payload)}
 
 
 # ---------------------------------------------------------------- 演示数据

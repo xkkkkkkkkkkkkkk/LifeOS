@@ -22,6 +22,8 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-seed", action="store_true", help="不自动灌入演示数据")
     parser.add_argument("--reload", action="store_true", help="开发模式热重载")
+    parser.add_argument("--desktop-pet", action="store_true",
+                        help="把宠物放到桌面上（会顺手在后台拉起 Web 服务）")
     args = parser.parse_args()
 
     init_db()
@@ -34,6 +36,18 @@ def main() -> int:
 
     print(f"[LifeOS] 数据库：{DB_PATH}")
     print(f"[LifeOS] 打开 http://{args.host}:{args.port}")
+
+    if args.desktop_pet:
+        # 桌宠自己会确保服务在线；这里先拉起来，省得宠物窗口等太久。
+        from lifeos.desktop_pet import ServerManager, main as pet_main
+
+        manager = ServerManager(args.port, allow_spawn=True)
+        if not manager.is_up():
+            print("[LifeOS] 后台启动 Web 服务…")
+            ok, reason = manager.ensure()
+            if not ok:
+                print(f"[LifeOS] 服务启动失败：{reason}")
+        return pet_main(["--port", str(args.port)])
 
     import uvicorn
     uvicorn.run(
